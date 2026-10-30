@@ -106,6 +106,42 @@ export function parseScalar(raw: string): string | number | boolean | null {
 interface YamlLine {
   indent: number;
   content: string;
+  /** Untouched source line — block scalars keep their own indentation. */
+  raw: string;
+  /** Blank separator line: carries no structure, only used inside a block scalar. */
+  blank: boolean;
+}
+
+/**
+ * Fold a block scalar's source lines into one string.
+ *
+ * `|` keeps the line breaks, `>` folds them into spaces, a `-` chomping
+ * indicator drops the trailing newline and the default form keeps exactly one.
+ */
+function joinBlockScalar(raw: string[], style: string, chomp: string): string {
+  const body = raw.map((line) => line.replace(/\s+$/, ""));
+  const indents = body.filter((line) => line.trim()).map((line) => line.length - line.trimStart().length);
+  const cut = indents.length ? Math.min(...indents) : 0;
+  const text = body.map((line) => line.slice(cut));
+  let joined: string;
+  if (style === ">") {
+    const parts: string[] = [];
+    for (const line of text) {
+      if (!line.trim()) {
+        parts.push("\n");
+      } else if (parts.length && parts[parts.length - 1] !== "\n") {
+        parts.push(" ");
+        parts.push(line.trim());
+      } else {
+        parts.push(line.trim());
+      }
+    }
+    joined = parts.join("");
+  } else {
+    joined = text.join("\n");
+  }
+  if (chomp === "-") return joined;
+  return joined.endsWith("\n") ? joined : joined + "\n";
 }
 
 /**
@@ -119,11 +155,17 @@ interface YamlLine {
 export function loadSimpleYaml(text: string): JsonDict {
   const lines: YamlLine[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    if (!raw.trim() || raw.trimStart().startsWith("#")) {
+    if (!raw.trim()) {
+      // A blank line ends nothing by itself; it only separates. It matters
+      // inside a block scalar, which is why it is kept rather than dropped.
+      lines.push({ indent: -1, content: "", raw, blank: true });
+      continue;
+    }
+    if (raw.trimStart().startsWith("#")) {
       continue;
     }
     const indent = raw.length - raw.trimStart().length;
-    lines.push({ indent, content: raw.trim() });
+    lines.push({ indent, content: raw.trim(), raw, blank: false });
   }
 
   const parseBlock = (startIndex: number, indent: number): [JsonDict | unknown[], number] => {
@@ -134,6 +176,10 @@ export function loadSimpleYaml(text: string): JsonDict {
 
     while (index < lines.length) {
       const line = lines[index] as YamlLine;
+      if (line.blank) {
+        index += 1;
+        continue;
+      }
       const i = line.indent;
       const content = line.content;
 
@@ -159,6 +205,32 @@ export function loadSimpleYaml(text: string): JsonDict {
       }
 
       isList = false;
+
+      const blockScalar = /^(.+?):[ \t]+([|>])([+-]?)$/.exec(content);
+      if (blockScalar) {
+        const key = (blockScalar[1] as string).trim().replace(/^["']|["']$/g, "");
+        const style = blockScalar[2] as string;
+        const chomp = (blockScalar[3] as string) || "";
+        const body: string[] = [];
+        let scan = index + 1;
+        let pending = 0;
+        while (scan < lines.length) {
+          const next = lines[scan] as YamlLine;
+          if (next.blank) {
+            pending += 1;
+            scan += 1;
+            continue;
+          }
+          if (next.indent <= i) break;
+          for (let b = 0; b < pending; b += 1) body.push("");
+          pending = 0;
+          body.push(next.raw);
+          scan += 1;
+        }
+        mapping[key] = joinBlockScalar(body, style, chomp);
+        index = scan;
+        continue;
+      }
 
       if (content.endsWith(":")) {
         const key = content.slice(0, -1).trim().replace(/^["']|["']$/g, "");
@@ -196,8 +268,84 @@ export function loadSimpleYaml(text: string): JsonDict {
   if (!lines.length) {
     return {};
   }
-  const [doc] = parseBlock(0, (lines[0] as YamlLine).indent);
+  const firstIndex = lines.findIndex((line) => !line.blank);
+  if (firstIndex < 0) {
+    return {};
+  }
+  const first = lines[firstIndex] as YamlLine;
+  const [doc] = parseBlock(firstIndex, first.indent);
   return doc !== null && typeof doc === "object" && !Array.isArray(doc) ? (doc as JsonDict) : {};
+}
+
+/**
+ * Object -> the same YAML subset `loadSimpleYaml` reads back.
+ *
+ * The reader splits `key: value` at the LAST `": "` on the line, so a value
+ * that itself contains `": "` has to travel as a literal block — quoting would
+ * not survive the split. Anything else that the reader would reinterpret
+ * (`true`, `123`, a leading `#`) also goes into a block rather than a quoted
+ * scalar, which keeps the writer independent of the reader's unquoting rules.
+ */
+export function dumpSimpleYaml(doc: JsonDict): string {
+  const out: string[] = [];
+  emitYamlMap(doc, 0, out);
+  return out.length ? `${out.join("\n")}\n` : "";
+}
+
+function emitYamlMap(obj: Record<string, unknown>, indent: number, out: string[]): void {
+  const pad = " ".repeat(indent);
+  for (const [key, value] of Object.entries(obj)) {
+    if (Array.isArray(value)) {
+      if (value.length === 0) {
+        out.push(`${pad}${key}: []`);
+        continue;
+      }
+      out.push(`${pad}${key}:`);
+      for (const item of value) {
+        out.push(`${" ".repeat(indent + 2)}- ${yamlListScalar(item)}`);
+      }
+      continue;
+    }
+    if (value !== null && typeof value === "object") {
+      out.push(`${pad}${key}:`);
+      emitYamlMap(value as Record<string, unknown>, indent + 2, out);
+      continue;
+    }
+    const inline = yamlInlineScalar(value);
+    if (inline !== null) {
+      out.push(`${pad}${key}: ${inline}`);
+      continue;
+    }
+    out.push(`${pad}${key}: |-`);
+    for (const line of String(value).split("\n")) {
+      out.push(line ? `${" ".repeat(indent + 2)}${line}` : "");
+    }
+  }
+}
+
+/** A scalar the reader will hand back unchanged, or null when it needs a block. */
+function yamlInlineScalar(value: unknown): string | null {
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "null";
+  const s = String(value);
+  if (!s) return '""';
+  if (s.includes("\n") || s.includes(": ")) return null;
+  if (s !== s.trim()) return null;
+  if (/^[-|>%#@`[\]{}*&!]/.test(s)) return null;
+  if (s.includes(" #")) return null;
+  const low = s.toLowerCase();
+  if (["true", "yes", "on", "false", "no", "off", "null", "none", "~"].includes(low)) return null;
+  if (/^[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?$/.test(s)) return null;
+  if ((s[0] === '"' || s[0] === "'") && s[s.length - 1] === s[0]) return null;
+  return s;
+}
+
+/** List items never go through the reader's `": "` split, so they stay on one line. */
+function yamlListScalar(value: unknown): string {
+  const inline = yamlInlineScalar(value);
+  if (inline !== null) return inline;
+  return `"${String(value).replace(/\n/g, " ")}"`;
 }
 
 // ── glob / path matching ────────────────────────────────────────────────────

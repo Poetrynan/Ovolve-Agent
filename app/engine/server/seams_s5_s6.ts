@@ -311,6 +311,10 @@ export async function wireS5S6Seams(): Promise<void> {
     arm6("permission_rules_module", () => permission_rules_face(m));
   });
 
+  await bindModule(() => import("../path_policy.js"), (m) => {
+    arm6("yaml_dump", (doc: unknown) => m.dumpSimpleYaml((doc ?? {}) as Record<string, unknown>));
+  });
+
   await bindModule(() => import("../tool_policy.js"), (m) => {
     arm6("tool_policy_module", () => ({ sandbox_layer_status: m.sandbox_layer_status }));
   });
