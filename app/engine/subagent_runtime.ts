@@ -92,6 +92,8 @@ import * as _memory_domain_mod from "./memory_domain.js";
 import * as _tools_mod from "./tools.js";
 import * as _router_mod from "./router.js";
 import * as _mailbox_mod from "./mailbox.js";
+import * as _orchestration_advisory_mod from "./orchestration_advisory.js";
+import { stage_from_status } from "./subagent_stage.js";
 
 import { Result } from "./result.js";
 
@@ -571,7 +573,7 @@ export const SUBAGENT_SEAMS = {
   /** 同步臂：python 的函数局部 import 是同步语句，缺模块立即抛。 */
   mailboxModuleSync: (): AnyMod => _mailbox_mod,
   worktreeModule: async (): Promise<AnyMod> => dynImport("worktree", false),
-  orchestrationAdvisoryModule: async (): Promise<AnyMod> => dynImport("orchestration_advisory", false),
+  orchestrationAdvisoryModule: async (): Promise<AnyMod> => _orchestration_advisory_mod,
   /** python `from router import get_router`（父 Router 的进程级单例） */
   /** python `class Router(...)` 构造 —— 单独成 seam，探针换假实现。 */
   buildRouter: (kwargs: JsonDict): unknown => {
@@ -1016,6 +1018,7 @@ export class SubagentSession {
       "childSessionId": this.child_session_id,
       "callerCallId": pyOr(this.caller_call_id, null),
       "status": this.status,
+      "stage": stage_from_status(pyStr(this.status)),
       "createdAt": this.created_at,
       "startedAt": pyOr(this.started_at, null),
       "finishedAt": pyOr(this.finished_at, null),
@@ -1954,28 +1957,31 @@ export class SubagentRuntime {
         `[team] batch contract enforcement failed: ${excStr(_e)}`);
     }
 
-    // Advisory: six-criteria orchestration score (A3). Pure function of the
-    // results — never blocks, never rejects. Attached to every row so the parent
-    // can read it from any sibling's result.
+    // Advisory: six-criteria orchestration score, judged from the task specs
+    // before anything runs. Never blocks and never rejects — the verdict rides
+    // on the first result and, when it says "a direct call would be cheaper",
+    // also lands in the parent's mailbox as a note for the retrospective.
+    let advisory: JsonDict | null = null;
     try {
-      const mod = await SUBAGENT_SEAMS.orchestrationAdvisoryModule();
-      const assess = needName(mod, "assess_batch", "orchestration_advisory") as
-        ((rows: unknown) => JsonDict);
-      const adv = assess(out);
-      for (const row of out) {
-        if (isPyDict(row)) {
-          row["_advisory"] = {
-            overall: adv["overall"],
-            scores: adv["scores"],
-            parent_note: adv["parent_note"],
-          };
+      const adv = _orchestration_advisory_mod.assess_batch(tasks as Record<string, any>[]);
+      advisory = adv.to_dict();
+      const note = _orchestration_advisory_mod.parent_note(adv);
+      const parentSessionForNote = isPyDict(parentCtx)
+        ? pyStr(dictGet(parentCtx, "session_id", "")) : "";
+      if (note && parentSessionForNote) {
+        try {
+          _mailbox_mod.send(
+            SUBAGENT_SEAMS.getStorage() as any,
+            `mailbox:${parentSessionForNote}`,
+            "subagent_runtime",
+            { kind: "info", payload: { event: "orchestration_advisory", note } },
+          );
+        } catch {
+          // 邮箱失败不影响 spawn
         }
       }
-    } catch (_e) {
-      // orchestration_advisory 是 Native→Rust：TS 侧这条 import 臂永远走
-      // ImportError，与 python 在 Rust 未安装时的行为一致（打印一行失败后继续）。
-      SUBAGENT_SEAMS.print_(
-        `[advisory] batch scoring failed: ${excStr(_e)}`);
+    } catch {
+      advisory = null;
     }
 
     for (const r of out) {
@@ -2063,6 +2069,10 @@ export class SubagentRuntime {
       }
     } catch {
       // BUG(port): 源为 `except Exception: pass`，宽吞逐字保留
+    }
+
+    if (advisory !== null && pyTruth(out)) {
+      (out[0] as JsonDict)["orchestrationAdvisory"] = advisory;
     }
 
     return out;
