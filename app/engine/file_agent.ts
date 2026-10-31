@@ -142,6 +142,7 @@ import { for_ctx, redirect_write, record_delete } from "./work_copy.js";
 import { apply_unified_patch } from "./patch_engine.js";
 import { get_commit_message_generator } from "./git_trust.js";
 import { SequenceMatcher } from "./difflib.js";
+import { check_write_permission } from "./write_guard.js";
 import type { JsonDict } from "./danger_classifier.js";
 import iconv from "iconv-lite";
 
@@ -1201,7 +1202,20 @@ export function _edit_file_impl(args: JsonDict, ctx: JsonDict): Result {
 export function _precheck_write(
   logicalPath: string, content: unknown, ctx: JsonDict, shown = "",
 ): Result | null {
-  /** Shadow-workspace precheck on the logical target path; fail-open. */
+  /** Kernel/guiding-file guard, then the shadow-workspace precheck; fail-open. */
+  try {
+    const target = pyTruth(shown) ? shown : logicalPath;
+    // The guard reads the workspace root under its own key; the tool context
+    // carries it snake-cased.
+    const wsCtx = {
+      ...ctx,
+      workspaceRoot: ctx["workspace_root"] ?? ctx["workspace"] ?? "",
+    } as Record<string, unknown>;
+    const [allowed, reason] = check_write_permission(target, wsCtx);
+    if (!allowed) return Result.failure(reason);
+  } catch {
+    // fail-open
+  }
   try {
     const wsRoot = dictGet(ctx, "workspace_root");
     const ws2 = dictGet(ctx, "workspace");
