@@ -1052,6 +1052,16 @@ export async function run_server(
   await wireS5S6Seams();
   await wireDefaultSeams(sessionHost);
 
+  // Every tool call runs its arguments through the validator before dispatch;
+  // without this binding the registry throws on the first call instead of
+  // coercing "42" to 42 and rejecting genuinely bad arguments. Callers only
+  // read the validated bag when the error is null, so the nullable result is
+  // narrowed here rather than widening the dispatch signature.
+  const { bind_tool_validator, bind_activity_exec } = await import("../tools.js");
+  const { validate_args } = await import("../tool_validator.js");
+  bind_tool_validator(validate_args as unknown as Parameters<typeof bind_tool_validator>[0]);
+  bind_activity_exec((await import("../activity_exec.js")) as any);
+
   // Store in AppState
   appState.set(APP_KEYS.ROUTER_KEY, router as any);
   appState.set(APP_KEYS.SESSION_HOST_KEY, sessionHost as any);
