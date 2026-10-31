@@ -1062,6 +1062,27 @@ export async function run_server(
   bind_tool_validator(validate_args as unknown as Parameters<typeof bind_tool_validator>[0]);
   bind_activity_exec((await import("../activity_exec.js")) as any);
 
+  // The builtin registry only carries the orchestration tools. Each capability
+  // agent registers its own set on construction — file read/write/git, app,
+  // browser, search — so they have to be built once against this workspace.
+  const { get_file_agent } = await import("../file_agent.js");
+  const appAgentModule = await import("../app_agent.js");
+  const { get_browser_agent } = await import("../browser_agent.js");
+  const { get_search_agent } = await import("../search_agent.js");
+  const toolsModule = await import("../tools.js");
+  appAgentModule.bind_tools_module(toolsModule as any);
+  const toolWorkspace = String((router as any).workspace || wsRoot);
+  get_file_agent(toolWorkspace);
+  // The desktop-capability tools need a native desktop engine; without one the
+  // agent refuses to construct, so leave that toolset out rather than fail boot.
+  try {
+    appAgentModule.get_app_agent(toolWorkspace);
+  } catch (err) {
+    console.warn("[server] desktop capability tools unavailable:", String(err));
+  }
+  get_browser_agent(toolWorkspace);
+  get_search_agent(toolWorkspace);
+
   // Store in AppState
   appState.set(APP_KEYS.ROUTER_KEY, router as any);
   appState.set(APP_KEYS.SESSION_HOST_KEY, sessionHost as any);
