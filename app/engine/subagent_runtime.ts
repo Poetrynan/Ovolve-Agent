@@ -91,6 +91,7 @@ import * as _token_analytics_mod from "./token_analytics.js";
 import * as _memory_domain_mod from "./memory_domain.js";
 import * as _tools_mod from "./tools.js";
 import * as _router_mod from "./router.js";
+import * as _mailbox_mod from "./mailbox.js";
 
 import { Result } from "./result.js";
 
@@ -564,13 +565,11 @@ export const SUBAGENT_SEAMS = {
   toolsModule: async (): Promise<AnyMod> => dynImport("tools", true),
   routerModule: async (): Promise<AnyMod> => dynImport("router", true),
   subagentRegistryModule: async (): Promise<AnyMod> => dynImport("subagent_registry", true),
-  // mailbox / worktree / orchestration_advisory 是 Native→Rust，TS 侧无同名文件。
+  // worktree / orchestration_advisory 是 Native→Rust，TS 侧无同名文件。
   // 落地前默认走 python 同一条 ImportError 臂（fail-open）。
-  mailboxModule: async (): Promise<AnyMod> => dynImport("mailbox", false),
+  mailboxModule: async (): Promise<AnyMod> => _mailbox_mod,
   /** 同步臂：python 的函数局部 import 是同步语句，缺模块立即抛。 */
-  mailboxModuleSync: (): AnyMod => {
-    throw new ModuleNotFoundErrorP("No module named 'mailbox'");
-  },
+  mailboxModuleSync: (): AnyMod => _mailbox_mod,
   worktreeModule: async (): Promise<AnyMod> => dynImport("worktree", false),
   orchestrationAdvisoryModule: async (): Promise<AnyMod> => dynImport("orchestration_advisory", false),
   /** python `from router import get_router`（父 Router 的进程级单例） */

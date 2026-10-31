@@ -315,6 +315,13 @@ export async function wireS5S6Seams(): Promise<void> {
     arm6("yaml_dump", (doc: unknown) => m.dumpSimpleYaml((doc ?? {}) as Record<string, unknown>));
   });
 
+  await bindModule(() => import("../mailbox.js"), (m) => {
+    arm5("mailbox_unread", (st: unknown, boxId: string, opts: { limit?: number } = {}) =>
+      m.unread(st as any, boxId, { limit: opts.limit ?? 50 }),
+    );
+    arm5("mailbox_drain", (st: unknown, boxId: string) => m.drain(st as any, boxId));
+  });
+
   await bindModule(() => import("../tool_policy.js"), (m) => {
     arm6("tool_policy_module", () => ({ sandbox_layer_status: m.sandbox_layer_status }));
   });
