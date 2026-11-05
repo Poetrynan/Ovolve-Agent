@@ -9,6 +9,7 @@ import { useThemeStore } from '@store/themeStore'
 import { useSkillStore } from '@store/skillStore'
 import { useSubagentStore, isWriteCapable } from '@store/subagentStore'
 import { useSessionConfigStore } from '@store/sessionConfigStore'
+import { useSideChatStore } from '@store/sideChatStore'
 import { cn } from '@lib/utils'
 
 type Group = '命令' | '技能' | '子智能体'
@@ -83,6 +84,8 @@ export function SlashPanel({ query, onPicked, onClose, actions, onInsert }: Prop
 
   const entries: Entry[] = useMemo(() => {
     const commands: Entry[] = [
+      { id: 'side', token: '/side', description: '打开并行侧边聊天（独立会话，不中断当前任务）', group: '命令', aliases: ['侧边', 'sidechat', 'btw', '旁白', '并聊'], run: () => useSideChatStore.getState().askInSideChat({ forceNewTab: false }) },
+      { id: 'btw', token: '/btw', description: '顺便问一句（在独立侧边对话提问，不污染主会话）', group: '命令', aliases: ['顺便', '问一句', 'btw', 'side'], run: () => useSideChatStore.getState().askInSideChat({ forceNewTab: false }) },
       { id: 'status', token: '/status', description: '查看当前会话、模型、Git、风控与子代理状态看板', group: '命令', aliases: ['状态', '看板', 'info'], run: () => onInsert ? onInsert('/status') : undefined },
       { id: 'permissions', token: '/permissions', description: '查看五大能力分身权限矩阵与沙箱策略', group: '命令', aliases: ['权限', '安全', 'risk'], run: () => onInsert ? onInsert('/permissions') : undefined },
       { id: 'review', token: '/review', description: '启动 3-State 严格代码审查（8 维度扫描 + 缺陷裁决）', group: '命令', aliases: ['审查', 'cr', 'audit'], run: () => onInsert ? onInsert('/review ') : undefined },

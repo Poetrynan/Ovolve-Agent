@@ -17,7 +17,7 @@
 // of the things the strip can hold.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
- FolderTree, Workflow, Users, Package, GitBranch, Globe, Plus, X, Sparkles, FileCode, TerminalSquare, AlertTriangle,
+ FolderTree, Workflow, Users, Package, GitBranch, Globe, Plus, X, Sparkles, FileCode, TerminalSquare, AlertTriangle, MessagesSquare,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
@@ -218,23 +218,33 @@ function AutomationsTab() {
  * The column's empty state: IDE-style Centered Tool Card Grid.
  */
 function PanelPicker({
- openTabs, onPick, onNewTerminal,
+ openTabs, onPick, onNewTerminal, onNewSideChat,
 }: {
  openTabs: SidePanelTabId[]
  onPick: (id: SidePanelTabId) => void
  onNewTerminal: () => void
+ onNewSideChat: () => void
 }) {
  const { t } = useTranslation()
 
  // IDE-style tool definitions in order
  const TOOLS: Array<{
- id: SidePanelTabId | 'terminal'
+ id: SidePanelTabId | 'terminal' | 'sidechat'
  label: string
  icon: typeof FolderTree
  color: string
  action: () => void
  isTerminal?: boolean
+ isSideChat?: boolean
  }> = [
+ {
+ id: 'sidechat',
+ label: t('sidePanel.tabs.sidechat', '侧边聊天'),
+ icon: MessagesSquare,
+ color: 'text-violet-400',
+ action: onNewSideChat,
+ isSideChat: true,
+ },
  {
  id: 'editor',
  label: t('sidePanel.tabs.editor'),
@@ -531,6 +541,7 @@ export function SidePanel({ onCollapse }: SidePanelProps) {
  const activeTab = useSidePanelStore((s) => s.activeTab)
  const openTab = useSidePanelStore((s) => s.openTab)
  const openTerminalTab = useSidePanelStore((s) => s.openTerminalTab)
+ const openSideChatTab = useSidePanelStore((s) => s.openSideChatTab)
  const collapse = onCollapse ?? (() => {})
 
  // 常驻挂载：已打开的面板全部保持挂载，用 display 切换可见性。
@@ -542,7 +553,12 @@ export function SidePanel({ onCollapse }: SidePanelProps) {
  <TabStrip onCollapse={collapse} />
  <div className="relative flex-1 min-h-0 overflow-hidden">
  {!activeTab && (
- <PanelPicker openTabs={openTabs} onPick={openTab} onNewTerminal={openTerminalTab} />
+ <PanelPicker
+ openTabs={openTabs}
+ onPick={openTab}
+ onNewTerminal={openTerminalTab}
+ onNewSideChat={() => openSideChatTab({ reuseExisting: true })}
+ />
  )}
  {openTabs.map((id) => (
  <div

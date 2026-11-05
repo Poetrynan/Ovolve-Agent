@@ -363,7 +363,9 @@
     "exportAssistant": "助手",
     "exportSystem": "提示",
     "exportStats": "{{duration}} · {{tokens}} tokens",
-    "exportFallbackTitle": "对话"
+    "exportFallbackTitle": "对话",
+    "askInSideChat": "在侧边聊天中提问",
+    "sideChatTooltip": "打开侧边聊天（与主对话并行）"
   },
   "memoryTrace": {
     "open": "这条凭什么在这儿",
@@ -954,7 +956,8 @@
       "automations": "自动化",
       "subagents": "子代理",
       "browser": "浏览器",
-      "terminal": "终端"
+      "terminal": "终端",
+      "sidechat": "侧边聊天"
     },
     "openPanel": "打开面板",
     "newTerminal": "新建终端",
@@ -973,7 +976,8 @@
         "automations": "定时任务的运行状态与下次执行时间。",
         "subagents": "并行子代理的名单与各自的执行过程。",
         "browser": "内置浏览器，用于查看和调试网页。",
-        "terminal": "工作区交互式终端；可同步显示 Agent 执行的命令。"
+        "terminal": "工作区交互式终端；可同步显示 Agent 执行的命令。",
+        "sidechat": "独立于主对话的并行侧边聊天，不打断主任务。"
       }
     },
     "automations": {
@@ -990,6 +994,18 @@
         "paused": "已暂停",
         "stopped": "已停止"
       }
+    },
+    "newSideChat": "新建侧边聊天",
+    "sideChat": {
+      "title": "侧边聊天",
+      "statusWorking": "正在并行生成...",
+      "statusParallel": "与主对话并行",
+      "clear": "清空当前侧边对话",
+      "emptyTitle": "与主对话并行的独立侧边对话",
+      "emptyDesc": "随时向 AI 询问代码片段、查阅文档或临时解惑，完全不打断主窗口正在执行的任务。",
+      "quotedSnippet": "引用片段",
+      "placeholder": "向侧边助手提问，Enter 发送...",
+      "placeholderWithQuote": "围绕引用提问，Enter 发送..."
     }
   },
   "gitCommit": {

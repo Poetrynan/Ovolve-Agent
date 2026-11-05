@@ -101,7 +101,9 @@
     "exportAssistant": "Assistant",
     "exportSystem": "Note",
     "exportStats": "{{duration}} · {{tokens}} tokens",
-    "exportFallbackTitle": "conversation"
+    "exportFallbackTitle": "conversation",
+    "askInSideChat": "Ask in Side Chat",
+    "sideChatTooltip": "Open Side Chat (runs in parallel with main task)"
   },
   "memoryTrace": {
     "open": "Why is this here?",
@@ -954,7 +956,8 @@
       "automations": "Automations",
       "subagents": "Sub-agents",
       "browser": "Browser",
-      "terminal": "Terminal"
+      "terminal": "Terminal",
+      "sidechat": "Side Chat"
     },
     "openPanel": "Open a panel",
     "newTerminal": "New terminal",
@@ -973,7 +976,8 @@
         "automations": "Scheduled jobs, their status and when they fire next.",
         "subagents": "The roster of parallel sub-agents and each one's transcript.",
         "browser": "Built-in browser for viewing and debugging pages.",
-        "terminal": "Interactive workspace shell; optionally mirrors agent commands."
+        "terminal": "Interactive workspace shell; optionally mirrors agent commands.",
+        "sidechat": "Independent side conversation running in parallel without interrupting the main task."
       }
     },
     "automations": {
@@ -990,6 +994,18 @@
         "paused": "Paused",
         "stopped": "Stopped"
       }
+    },
+    "newSideChat": "New Side Chat",
+    "sideChat": {
+      "title": "Side Chat",
+      "statusWorking": "Generating in parallel...",
+      "statusParallel": "Parallel to main chat",
+      "clear": "Clear current side conversation",
+      "emptyTitle": "Independent Side Chat running in parallel",
+      "emptyDesc": "Ask code questions, look up documentation, or explore ideas without interrupting your ongoing task.",
+      "quotedSnippet": "Quoted Snippet",
+      "placeholder": "Ask side assistant, press Enter to send...",
+      "placeholderWithQuote": "Ask about quotation, press Enter to send..."
     }
   },
   "gitCommit": {

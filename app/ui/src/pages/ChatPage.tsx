@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 
 import { useTranslation } from 'react-i18next'
@@ -8,8 +8,9 @@ import { useQueueStore, QUEUE_STEER_OPTIONS } from '@store/queueStore'
 import { useCheckpointStore } from '@store/checkpointStore'
 import { useGitStore } from '@store/gitStore'
 import { useSessionListStore } from '@store/sessionListStore'
+import { useSideChatStore } from '@store/sideChatStore'
 import { useShallow } from 'zustand/react/shallow'
-import { PanelLeftOpen, PanelLeftClose, PanelRightOpen, PanelRightClose, Download, AlertTriangle, Folder } from 'lucide-react'
+import { PanelLeftOpen, PanelLeftClose, PanelRightOpen, PanelRightClose, Download, AlertTriangle, Folder, MessagesSquare } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@components/ui/tooltip'
 import { MessageScroller, Bubble, BubbleAvatar, TypingIndicator, ChatImages, ChatHeroTitle, ChatHeroChips, TimelineRail, MessageErrorBoundary, ChatSkeleton } from '@components/ui/chat'
 
@@ -166,6 +167,46 @@ export default function ChatPage({
   }
   prevCountRef.current = messages.length
 
+  // ─── Floating Text Selection: "在侧边聊天中提问" ───
+  const [selectionQuote, setSelectionQuote] = useState<{ text: string; x: number; y: number } | null>(null)
+
+  const handleSelectionMouseUp = useCallback(() => {
+    if (typeof window === 'undefined') return
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed) {
+      setSelectionQuote(null)
+      return
+    }
+    const text = sel.toString().trim()
+    if (!text || text.length < 2) {
+      setSelectionQuote(null)
+      return
+    }
+    try {
+      const range = sel.getRangeAt(0)
+      const rect = range.getBoundingClientRect()
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setSelectionQuote({
+          text,
+          x: Math.round(rect.left + rect.width / 2),
+          y: Math.max(10, Math.round(rect.top - 10)),
+        })
+        return
+      }
+    } catch {}
+    setSelectionQuote(null)
+  }, [])
+
+  useEffect(() => {
+    const handleDocMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest?.('[data-sidechat-quote-btn]')) return
+      setSelectionQuote(null)
+    }
+    document.addEventListener('mousedown', handleDocMouseDown)
+    return () => document.removeEventListener('mousedown', handleDocMouseDown)
+  }, [])
+
   // Imperative handle for the right resizable panel — toggling via the
   // header buttons calls collapse()/expand() rather than conditionally
   // mounting, which matches the sash-driven collapse behaviour.
@@ -262,6 +303,19 @@ export default function ChatPage({
   // server's job (it runs queued prompts back-to-back after each turn), so the
   // queue survives a renderer reload. `steer` jumps the line.
   const handleSend = async (content: string, steer = false, contextRefs: ContextRef[] = []) => {
+    // Intercept /side, /btw, /sidechat slash commands to delegate directly to parallel Side Chat
+    const sideMatch = content.trim().match(/^\/(side|btw|sidechat)(?:\s+([\s\S]*))?$/i)
+    if (sideMatch) {
+      const prompt = (sideMatch[2] || '').trim()
+      useSideChatStore.getState().askInSideChat({
+        prompt,
+        autoSend: Boolean(prompt),
+        forceNewTab: false,
+      })
+      setAgentPanelOpen(true)
+      return
+    }
+
     // An attachment with no typed text is a legitimate turn ("here, look at
     // this"), so emptiness is only a reason to bail when there are no refs either.
     if (!content.trim() && contextRefs.length === 0) return
@@ -294,6 +348,10 @@ export default function ChatPage({
     },
     openFilesPanel: () => {
       useSidePanelStore.getState().openTab('files')
+      setAgentPanelOpen(true)
+    },
+    openSideChat: () => {
+      useSideChatStore.getState().askInSideChat({ forceNewTab: false })
       setAgentPanelOpen(true)
     },
 
@@ -587,6 +645,26 @@ export default function ChatPage({
                 one character each. The whole inventory now lives in the panel's
                 own strip and picker, so this header keeps only the show/hide
                 toggle. */}
+            {/* Quick Side Chat button */}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => {
+                    useSideChatStore.getState().askInSideChat({ forceNewTab: false })
+                    setAgentPanelOpen(true)
+                  }}
+                  aria-label={t('sidePanel.tabs.sidechat', '侧边聊天')}
+                  className="flex items-center justify-center h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors duration-150 press-feedback shrink-0"
+                >
+                  <MessagesSquare size={16} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                <p>{t('chatPage.sideChatTooltip', '打开侧边聊天（与主对话并行）')}</p>
+              </TooltipContent>
+            </Tooltip>
+
             <Tooltip>
 
               <TooltipTrigger asChild>
@@ -661,6 +739,7 @@ export default function ChatPage({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
               className="flex-1 min-h-0 flex flex-col relative"
+              onMouseUp={handleSelectionMouseUp}
             >
               <MessageScroller
                 resetKey={sessionId}
@@ -998,6 +1077,37 @@ export default function ChatPage({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Floating Text Selection Quick Action ("在侧边聊天中提问") */}
+      {selectionQuote && (
+        <div
+          data-sidechat-quote-btn="true"
+          className="fixed z-50 -translate-x-1/2 -translate-y-full flex items-center shadow-xl animate-in fade-in zoom-in-95 duration-150"
+          style={{ left: selectionQuote.x, top: selectionQuote.y }}
+        >
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+            }}
+            onClick={() => {
+              useSideChatStore.getState().askInSideChat({
+                quoteText: selectionQuote.text,
+                autoSend: false,
+                forceNewTab: false,
+              })
+              setAgentPanelOpen(true)
+              setSelectionQuote(null)
+              window.getSelection()?.removeAllRanges()
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-popover/95 border border-border/80 text-xs font-medium text-foreground hover:bg-accent hover:border-primary/50 cursor-pointer backdrop-blur-md shadow-md transition-all select-none"
+          >
+            <MessagesSquare size={13} className="text-violet-500 shrink-0" />
+            <span>{t('chatPage.askInSideChat', '在侧边聊天中提问')}</span>
+          </button>
+        </div>
+      )}
     </ResizablePanelGroup>
     </MotionConfig>
   )

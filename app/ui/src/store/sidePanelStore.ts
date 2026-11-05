@@ -20,8 +20,13 @@ import { useSessionListStore } from './sessionListStore'
 /** Panels that can be opened in the right column (static ids). */
 export type StaticSidePanelTabId = 'git' | 'files' | 'editor' | 'artifacts' | 'automations' | 'subagents' | 'browser' | 'session_learning'
 
-/** Static panels, or `terminal:<sessionId>` for multiple terminal tabs. */
-export type SidePanelTabId = StaticSidePanelTabId | `terminal:${string}` | 'terminal'
+/** Static panels, `terminal:<sessionId>` for terminal tabs, or `sidechat:<id>` for parallel side-chat tabs. */
+export type SidePanelTabId =
+  | StaticSidePanelTabId
+  | `terminal:${string}`
+  | 'terminal'
+  | `sidechat:${string}`
+  | 'sidechat'
 
 export function isTerminalTabId(id: string): boolean {
   return id === 'terminal' || id.startsWith('terminal:')
@@ -38,6 +43,23 @@ export function newTerminalTabId(): `terminal:${string}` {
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   return `terminal:ovolve-${suffix}`
+}
+
+export function isSideChatTabId(id: string): boolean {
+  return id === 'sidechat' || id.startsWith('sidechat:')
+}
+
+export function sideChatSessionId(tabId: string): string {
+  if (tabId === 'sidechat') return 'sidechat-default'
+  if (tabId.startsWith('sidechat:')) return `sidechat-${tabId.slice('sidechat:'.length)}`
+  return `sidechat-${tabId}`
+}
+
+export function newSideChatTabId(): `sidechat:${string}` {
+  const suffix = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  return `sidechat:${suffix}`
 }
 
 export interface ActiveEditorPayload {
@@ -76,7 +98,7 @@ function isStaticTabId(id: string): id is StaticSidePanelTabId {
 }
 
 function normalizeTabId(id: string): SidePanelTabId {
-  if (isStaticTabId(id) || isTerminalTabId(id)) return id as SidePanelTabId
+  if (isStaticTabId(id) || isTerminalTabId(id) || isSideChatTabId(id)) return id as SidePanelTabId
   return 'files'
 }
 
@@ -97,6 +119,8 @@ interface Persisted {
    * in the middle was closed, so names are assigned once at creation.
    */
   terminalNames: Record<string, string>
+  /** Stable display names for side chat tabs ("侧边聊天", "侧边聊天 2"…), keyed by tab id. */
+  sideChatNames: Record<string, string>
 }
 
 interface SidePanelState extends Persisted {
@@ -118,6 +142,10 @@ interface SidePanelState extends Persisted {
   openTab: (id: SidePanelTabId) => void
   /** Open a new terminal tab (multiple instances allowed). */
   openTerminalTab: () => void
+  /** Open or focus a side chat tab. */
+  openSideChatTab: (options?: { reuseExisting?: boolean }) => SidePanelTabId
+  /** Renames a side chat tab. */
+  renameSideChatTab: (tabId: string, title: string) => void
   /**
    * Closes `id`. When it was the focused tab, focus moves to its left
    * neighbour — the position the eye is already resting on — falling back to
@@ -136,7 +164,7 @@ interface SidePanelState extends Persisted {
  * empty tree. Showing the picker instead makes the first frame a list of what
  * this column can do, which is the more useful answer to "what is this?".
  */
-const DEFAULTS: Persisted = { openTabs: [], activeTab: null, terminalNames: {} }
+const DEFAULTS: Persisted = { openTabs: [], activeTab: null, terminalNames: {}, sideChatNames: {} }
 
 function load(): Persisted {
   try {
@@ -149,7 +177,7 @@ function load(): Persisted {
     const openTabs = Array.isArray(parsed.openTabs)
       ? parsed.openTabs
         .map((x) => String(x))
-        .filter((x) => isStaticTabId(x) || isTerminalTabId(x))
+        .filter((x) => isStaticTabId(x) || isTerminalTabId(x) || isSideChatTabId(x))
         .map(normalizeTabId)
       : []
     const active = parsed.activeTab
@@ -163,9 +191,19 @@ function load(): Persisted {
         }
       }
     }
+    const sideChatNames: Record<string, string> = {}
+    const parsedSideNames = parsed.sideChatNames
+    if (parsedSideNames && typeof parsedSideNames === 'object') {
+      for (const [id, name] of Object.entries(parsedSideNames)) {
+        if (typeof name === 'string' && openTabs.includes(id as SidePanelTabId)) {
+          sideChatNames[id] = name
+        }
+      }
+    }
     return {
       openTabs,
       terminalNames,
+      sideChatNames,
       activeTab: active && openTabs.includes(active) ? active : (openTabs[0] ?? null),
     }
   } catch {
@@ -174,11 +212,16 @@ function load(): Persisted {
 }
 
 /** Names ride along from the store so every caller doesn't have to thread them. */
-function persist(state: Omit<Persisted, 'terminalNames'>) {
+function persist(state: Omit<Persisted, 'terminalNames' | 'sideChatNames'>) {
   try {
+    const current = useSidePanelStore.getState()
     localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ ...state, terminalNames: useSidePanelStore.getState().terminalNames }),
+      JSON.stringify({
+        ...state,
+        terminalNames: current.terminalNames,
+        sideChatNames: current.sideChatNames,
+      }),
     )
   } catch {
     /* ignore quota */
@@ -218,9 +261,9 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
       })
     } else {
       // Target session has no recorded panel state (e.g. brand new session or clean switch)
-      // Keep global tabs (files, git, browser, etc.) if any, but clean out session-specific tabs (editor, session_learning)
-      const cleanTabs: SidePanelTabId[] = openTabs.filter((t) => t !== 'editor' && t !== 'session_learning')
-      const nextActive = (activeTab === 'editor' || activeTab === 'session_learning')
+      // Keep global tabs (files, git, browser, etc.) if any, but clean out session-specific tabs (editor, session_learning, sidechat)
+      const cleanTabs: SidePanelTabId[] = openTabs.filter((t) => t !== 'editor' && t !== 'session_learning' && !isSideChatTabId(t))
+      const nextActive = (activeTab === 'editor' || activeTab === 'session_learning' || (activeTab && isSideChatTabId(activeTab)))
         ? (cleanTabs[0] ?? null)
         : (activeTab && (cleanTabs as readonly (SidePanelTabId | null)[]).includes(activeTab) ? activeTab : (cleanTabs[0] ?? null))
 
@@ -261,6 +304,10 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
       set((s) => ({ revealSignal: s.revealSignal + 1 }))
       return
     }
+    if (id === 'sidechat') {
+      get().openSideChatTab({ reuseExisting: true })
+      return
+    }
     const { openTabs, revealSignal, currentSessionId, sessionPanels, activeEditor } = get()
     const next = openTabs.includes(id) ? openTabs : [...openTabs, id]
     const nextPanels = { ...sessionPanels }
@@ -278,6 +325,10 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
   openTab: (id) => {
     if (id === 'terminal') {
       get().openTerminalTab()
+      return
+    }
+    if (id === 'sidechat') {
+      get().openSideChatTab({ reuseExisting: true })
       return
     }
     const { openTabs, currentSessionId, sessionPanels, activeEditor } = get()
@@ -317,8 +368,73 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
     persist({ openTabs: next, activeTab: id })
   },
 
+  openSideChatTab: (options) => {
+    const reuse = options?.reuseExisting ?? false
+    const { openTabs, activeTab, sideChatNames, revealSignal, currentSessionId, sessionPanels, activeEditor } = get()
+    if (reuse) {
+      if (activeTab && isSideChatTabId(activeTab) && openTabs.includes(activeTab)) {
+        set({ revealSignal: revealSignal + 1 })
+        return activeTab as `sidechat:${string}`
+      }
+      const existing = [...openTabs].reverse().find((t) => isSideChatTabId(t))
+      if (existing) {
+        const nextPanels = { ...sessionPanels }
+        if (currentSessionId) {
+          nextPanels[currentSessionId] = {
+            openTabs,
+            activeTab: existing,
+            activeEditor,
+          }
+        }
+        set({ activeTab: existing, revealSignal: revealSignal + 1, sessionPanels: nextPanels })
+        persist({ openTabs, activeTab: existing })
+        return existing as `sidechat:${string}`
+      }
+    }
+
+    const id = newSideChatTabId()
+    const existingCount = openTabs.filter((t) => isSideChatTabId(t)).length
+    const maxOrdinal = Object.values(sideChatNames).reduce((max, name) => {
+      const m = name.match(/(\d+)\s*$/)
+      return m ? Math.max(max, parseInt(m[1], 10)) : (name === '侧边聊天' ? Math.max(max, 1) : max)
+    }, 0)
+    const nextOrdinal = existingCount === 0 && maxOrdinal === 0 ? 1 : Math.max(existingCount + 1, maxOrdinal + 1)
+    const label = nextOrdinal === 1 ? '侧边聊天' : `侧边聊天 ${nextOrdinal}`
+    const nextSideNames = { ...sideChatNames, [id]: label }
+    const next = [...openTabs, id]
+    const nextPanels = { ...sessionPanels }
+    if (currentSessionId) {
+      nextPanels[currentSessionId] = {
+        openTabs: next,
+        activeTab: id,
+        activeEditor,
+      }
+    }
+    set({
+      openTabs: next,
+      activeTab: id,
+      sideChatNames: nextSideNames,
+      revealSignal: revealSignal + 1,
+      sessionPanels: nextPanels,
+    })
+    persist({ openTabs: next, activeTab: id })
+    return id
+  },
+
+  renameSideChatTab: (tabId, title) => {
+    const trimmed = title.trim()
+    if (!trimmed) return
+    set((s) => ({
+      sideChatNames: {
+        ...s.sideChatNames,
+        [tabId]: trimmed.slice(0, 24),
+      },
+    }))
+    persist({ openTabs: get().openTabs, activeTab: get().activeTab })
+  },
+
   closeTab: (id) => {
-    const { openTabs, activeTab, terminalNames, currentSessionId, sessionPanels, activeEditor } = get()
+    const { openTabs, activeTab, terminalNames, sideChatNames, currentSessionId, sessionPanels, activeEditor } = get()
     const idx = openTabs.indexOf(id)
     if (idx === -1) return
     if (isTerminalTabId(id) && window.electronAPI?.isElectron) {
@@ -329,9 +445,11 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
       activeTab === id ? (next[idx - 1] ?? next[idx] ?? next[0] ?? null) : activeTab
     const nextPanels = { ...sessionPanels }
     const updatedEditor = id === 'editor' ? null : activeEditor
-    // 终端名随 tab 一起销毁，避免 localStorage 里的名字记录无限增长
+    // 名字跟随 tab 一起删除：留着会泄漏
     const nextNames = { ...terminalNames }
     if (isTerminalTabId(id)) delete nextNames[id]
+    const nextSideNames = { ...sideChatNames }
+    if (isSideChatTabId(id)) delete nextSideNames[id]
     if (currentSessionId) {
       nextPanels[currentSessionId] = {
         openTabs: next,
@@ -344,6 +462,7 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
       activeTab: nextActive,
       activeEditor: updatedEditor,
       terminalNames: nextNames,
+      sideChatNames: nextSideNames,
       sessionPanels: nextPanels,
     })
     persist({ openTabs: next, activeTab: nextActive })

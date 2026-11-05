@@ -243,7 +243,9 @@ export class SessionHost {
    */
   get_primary(): RouterLike {
     if (this._sessions.size > 0) {
-      // python `next(iter(self._sessions.values()))` — first inserted.
+      for (const [sid, r] of this._sessions.entries()) {
+        if (!sid.startsWith("sidechat-")) return r;
+      }
       return this._sessions.values().next().value as RouterLike;
     }
     // Bootstrap: let Router run its legacy resume-or-create logic, then key

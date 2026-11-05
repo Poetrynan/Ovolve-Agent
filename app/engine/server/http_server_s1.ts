@@ -785,7 +785,10 @@ export class WebSocketHandler {
   _router_for(ws: unknown): RouterApi {
     const sid = this._session_by_ws.get(py_object_id(ws));
     if (py_bool(sid)) {
-      return this.host.get_or_create(sid) as RouterApi;
+      const existing = this.host.get(sid as string);
+      if (existing) return existing as RouterApi;
+      const primary = this.host.get_primary();
+      return this.host.get_or_create(sid as string, primary?.workspace || "") as RouterApi;
     }
     return this.host.get_primary();
   }
@@ -1425,35 +1428,57 @@ export class WebSocketHandler {
     this.clients.add(ws);
     this._loop = this.seams.get_running_loop();
 
+    let _side_sid = "";
     try {
-      await ws.send_json(this._queue_state_event({ ws }));
-    } catch (exc) {
-      swallow_if_exception(exc);                        // 源 847–848 fail-open
+      const rawUrl = String((request as any)?.url || (request as any)?.raw?.url || "");
+      if (rawUrl.includes("sideSessionId=")) {
+        const u = new URL(rawUrl, "http://127.0.0.1");
+        _side_sid = (u.searchParams.get("sideSessionId") || "").trim();
+      }
+    } catch {
+      // ignore invalid url
     }
 
-    try {
-      const boot_sid = this.host.get_primary().session_id;
-      if (py_truth(boot_sid)) await this._switch_and_reply(ws, boot_sid);
-    } catch (exc) {
-      swallow_if_exception(exc);                        // 源 865–866 fail-open
-    }
+    if (_side_sid) {
+      this._bind_session(ws, _side_sid);
+      try {
+        if ((this.router?.storage as any)?.get_session?.(_side_sid)) {
+          await this._switch_and_reply(ws, _side_sid);
+        }
+      } catch (exc) {
+        swallow_if_exception(exc);
+      }
+    } else {
+      try {
+        await ws.send_json(this._queue_state_event({ ws }));
+      } catch (exc) {
+        swallow_if_exception(exc);                        // 源 847–848 fail-open
+      }
 
-    try {
-      await this._send_pending_questions(ws);
-    } catch (exc) {
-      swallow_if_exception(exc);                        // 源 873–874 fail-open
-    }
+      try {
+        const boot_sid = this.host.get_primary().session_id;
+        if (py_truth(boot_sid)) await this._switch_and_reply(ws, boot_sid);
+      } catch (exc) {
+        swallow_if_exception(exc);                        // 源 865–866 fail-open
+      }
 
-    try {
-      const sid = this._router_for(ws).session_id;
-      await this._deliver(ws, {
-        type: "turn_state",
-        timestamp: this.seams.now(),
-        sessionId: sid,
-        payload: this.seams.get_turn_state().snapshot(sid),
-      });
-    } catch (exc) {
-      swallow_if_exception(exc);                        // 源 891–892 fail-open
+      try {
+        await this._send_pending_questions(ws);
+      } catch (exc) {
+        swallow_if_exception(exc);                        // 源 873–874 fail-open
+      }
+
+      try {
+        const sid = this._router_for(ws).session_id;
+        await this._deliver(ws, {
+          type: "turn_state",
+          timestamp: this.seams.now(),
+          sessionId: sid,
+          payload: this.seams.get_turn_state().snapshot(sid),
+        });
+      } catch (exc) {
+        swallow_if_exception(exc);                        // 源 891–892 fail-open
+      }
     }
 
     try {
@@ -2635,6 +2660,8 @@ export class WebSocketHandler {
   /** 源 2068–2077 `_broadcast_session_list`：逐窗口重造帧（activeId 是各自的）。 */
   async _broadcast_session_list(): Promise<void> {
     for (const client of [...this.clients]) {
+      const bound = String(this._session_by_ws.get(py_object_id(client)) || "");
+      if (bound.startsWith("sidechat-")) continue;
       try {
         await this._send_session_list(client);
       } catch (exc) {
@@ -2701,6 +2728,8 @@ export class WebSocketHandler {
   /** 源 2132–2146 `_broadcast_workspace_list`：列表共享，`active` 按会话 —— 所以逐窗口造帧。 */
   async _broadcast_workspace_list(): Promise<void> {
     for (const client of [...this.clients]) {
+      const bound = String(this._session_by_ws.get(py_object_id(client)) || "");
+      if (bound.startsWith("sidechat-")) continue;
       let event: JsonLike | undefined;
       try {
         event = this._workspace_list_event({ ws: client });

@@ -643,7 +643,7 @@ export function applySessionsDomain(klass: typeof StorageBase): void {
                        (SELECT COUNT(*) FROM session_messages m WHERE m.session_id = s.id) AS message_count
                 FROM sessions s
                 WHERE COALESCE(NULLIF(s.worktree_repo, ''), COALESCE(s.workspace, '')) = ?
-                  AND s.id NOT LIKE 'bench-%' AND s.id NOT LIKE 'tool-test-%'
+                  AND s.id NOT LIKE 'bench-%' AND s.id NOT LIKE 'tool-test-%' AND s.id NOT LIKE 'sidechat-%'
                 ORDER BY s.pinned DESC, s.updated_at DESC
                 LIMIT ?
             `,
@@ -661,7 +661,7 @@ export function applySessionsDomain(klass: typeof StorageBase): void {
                        s.worktree_path, s.worktree_branch, s.worktree_base,
                        (SELECT COUNT(*) FROM session_messages m WHERE m.session_id = s.id) AS message_count
                 FROM sessions s
-                WHERE s.id NOT LIKE 'bench-%' AND s.id NOT LIKE 'tool-test-%'
+                WHERE s.id NOT LIKE 'bench-%' AND s.id NOT LIKE 'tool-test-%' AND s.id NOT LIKE 'sidechat-%'
                 ORDER BY s.pinned DESC, s.updated_at DESC
                 LIMIT ?
             `,
@@ -670,7 +670,7 @@ export function applySessionsDomain(klass: typeof StorageBase): void {
         .fetchall() as Row[];
     }
     return (rows as Row[])
-      .filter((r) => Number(r["message_count"] ?? 0) > 0)
+      .filter((r) => Number(r["message_count"] ?? 0) > 0 && !String(r["id"] || "").startsWith("sidechat-"))
       .map((r) => ({ ...(r as Row) }) as JsonDict);
   };
 
@@ -697,7 +697,7 @@ export function applySessionsDomain(klass: typeof StorageBase): void {
                    COUNT(DISTINCT s.id) AS session_count,
                    MAX(s.updated_at) AS last_used
             FROM sessions s
-            WHERE s.id NOT LIKE 'bench-%' AND s.id NOT LIKE 'tool-test-%'
+            WHERE s.id NOT LIKE 'bench-%' AND s.id NOT LIKE 'tool-test-%' AND s.id NOT LIKE 'sidechat-%'
               AND (SELECT COUNT(*) FROM session_messages m
                    WHERE m.session_id = s.id AND m.role='user'
                    AND TRIM(COALESCE(m.content,'')) != '') > 0

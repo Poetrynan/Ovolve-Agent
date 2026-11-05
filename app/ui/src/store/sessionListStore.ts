@@ -217,9 +217,11 @@ export const useSessionListStore = create<SessionListState>((set, get) => ({
   // sidebar would highlight nothing as active.
   applyList: (sessions, activeId, activeWorkspace) => {
     const prev = get().activeId
+    const filteredSessions = sessions.filter((s) => !s.id?.startsWith('sidechat-'))
+    const resolvedActiveId = activeId?.startsWith('sidechat-') ? prev : activeId
     set({
-      sessions,
-      activeId,
+      sessions: filteredSessions,
+      activeId: resolvedActiveId,
       ...(activeWorkspace !== undefined
         ? { activeWorkspace: canonicalWorkspace(activeWorkspace) }
         : {}),

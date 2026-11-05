@@ -374,6 +374,9 @@ export interface Message {
    */
   toolCalls?: ToolCall[]
   reasoning?: ReasoningBlock[]
+  /** Structured step timeline for interleaved stages and assistant monologues */
+  turnSteps?: TurnStepItem[]
+  turnMonologues?: Record<number, string>
   /** Images the model generated on this turn. Refs only — no pixel data. */
   images?: ImageRef[]
   /**
@@ -491,6 +494,14 @@ export interface AskQuestion {
  * can still be empty on the first frames, because a provider may send the id in
  * a later chunk than the first argument fragment.
  */
+export interface TurnStepItem {
+  step: number
+  monologue?: string
+  reasoning?: ReasoningBlock[]
+  toolCalls?: ToolCall[]
+  isLive?: boolean
+}
+
 export interface ToolCallPreview {
   index: number
   callId: string
@@ -499,6 +510,7 @@ export interface ToolCallPreview {
   /** The model has finished this call; args are now complete and parseable. */
   final: boolean
   timestamp: number
+  step?: number
 }
 
 export interface ToolCall {
@@ -507,6 +519,7 @@ export interface ToolCall {
   args: Record<string, any>
   result?: any
   status: ToolCallStatus
+  step?: number
   timestamp: number
   completedAt?: number
   // `critical` is the tier nothing auto-runs: not 完全访问, not a standing
@@ -566,6 +579,11 @@ export interface ToolCall {
     segments: number
     reasons: string[]
   }
+  confirmReason?: string
+  scenarioTags?: string[]
+  confirmationClass?: string
+  allowAlways?: boolean
+  handoff?: any
   /**
    * Real process exit code, straight from the backend — NOT scraped out of the
    * message text. `undefined` means "this tool has no exit code", which is a
