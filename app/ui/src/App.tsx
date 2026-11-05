@@ -38,8 +38,22 @@ function App() {
   // Apply theme class to document element
   useEffect(() => {
     const root = window.document.documentElement
+    root.classList.add('theme-switching')
     root.classList.remove('light', 'dark')
     root.classList.add(resolvedTheme)
+    const clear = () => root.classList.remove('theme-switching')
+    let raf2 = 0
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(clear)
+    })
+    // A window that isn't painting never runs a frame callback, so the class
+    // would sit there with every transition in the app switched off.
+    const timer = window.setTimeout(clear, 100)
+    return () => {
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
+      window.clearTimeout(timer)
+    }
   }, [resolvedTheme])
 
   // Initialize theme from saved preference or default to dark

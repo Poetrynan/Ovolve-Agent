@@ -324,15 +324,19 @@ function PanelPicker({
  type="button"
  onClick={tool.action}
  className={cn(
- 'group relative flex flex-col items-center justify-center h-24 rounded-2xl p-2 text-center transition-all duration-200 cursor-pointer',
- 'bg-card/40 hover:bg-card/85 border border-border/40 hover:border-border/80 hover:shadow-lg hover:-translate-y-0.5 press-feedback',
+ 'group relative flex flex-col items-center justify-center h-24 rounded-2xl p-2 text-center cursor-pointer',
+ // Colour and elevation carry the hover. The tile must not MOVE: a box that
+                      // shifts under the pointer re-runs its own hover test, and near an edge
+                      // that flip-flops, so the icon shakes instead of settling.
+                      'workspace-tool-tile',
+                      'bg-card/40 hover:bg-card/85 border border-border/40 hover:border-border/80 hover:shadow-lg press-feedback',
  isOpen && 'ring-1 ring-primary/40 bg-card/60'
  )}
  >
  {isOpen && (
  <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
  )}
- <div className="flex items-center justify-center w-8 h-8 rounded-xl transition-transform duration-200 group-hover:scale-110">
+ <div className="flex items-center justify-center w-8 h-8 rounded-xl transition-transform duration-200 ease-out-strong group-hover:scale-110">
  <Icon size={22} strokeWidth={1.75} className={tool.color} />
  </div>
  <span className="mt-2 text-[12px] font-medium text-foreground/80 group-hover:text-foreground transition-colors truncate max-w-full px-1">

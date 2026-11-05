@@ -270,6 +270,18 @@
   }
 }
 
+/* Theme flip is a swap, not a tween. `App.tsx` puts `.theme-switching` on
+   <html> for the one frame it changes the palette class, which stops every
+   card, badge and border from animating its own colour from the old theme to
+   the new one — that simultaneous tween is what reads as a screen-wide flash.
+   Unscoped on purpose: the surfaces that flicker each declare their own
+   `transition`, so there is no list of them worth maintaining. */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
 @layer utilities {
   /* ── Off-screen message rows: skip layout/paint ────────────────────────────
      `content-visibility: auto` tells the engine not to lay out or paint a row
@@ -508,6 +520,17 @@
   }
   .press-feedback:active {
     opacity: 0.72;
+  }
+
+  /* A tool tile's hover changes colour and elevation — never its box. A box
+     that shifts under the pointer re-runs its own hover test, and near an
+     edge that flip-flops, so the icon shakes instead of settling.
+     This rule owns the whole shorthand because `.press-feedback` above is
+     unlayered and would otherwise win over a Tailwind transition utility. */
+  .workspace-tool-tile {
+    transition: color 200ms var(--ease-out), background-color 200ms var(--ease-out),
+      border-color 200ms var(--ease-out), box-shadow 200ms var(--ease-out),
+      opacity 100ms var(--ease-out);
   }
 
   /* `.no-press-scale` lived here to opt a subtree OUT of the global
