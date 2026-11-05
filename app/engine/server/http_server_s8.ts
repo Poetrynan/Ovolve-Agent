@@ -1,3 +1,4 @@
+import * as session_worktree from "../session_worktree.js";
 import { ref_name_ok } from "../git_exec.js";
 /**
  * http_server_s8.ts — 单元 218 `app/backend/server/http_server.py`（8819 源行）的 **段 S8**。
@@ -1027,3 +1028,164 @@ export async function handle_git_log(request: RequestLike): Promise<ResponseLike
 }
 
 // PORT STATUS: 本文件无 TODO(port)。
+
+// ── Worktree Handlers ─────────────────────────────────────────────────────────
+
+function _git_target_sid(request: RequestLike, body?: any): string {
+  let sid = "";
+  if (request.query) {
+    sid = request.query.get("session_id") || request.query.get("sessionId") || "";
+  }
+  if (!sid && body) {
+    sid = py_str(py_dict_get(body, "session_id", py_dict_get(body, "sessionId", "")));
+  }
+  return sid;
+}
+
+export async function handle_worktree_status(request: RequestLike): Promise<ResponseLike> {
+  const router = await _git_router(request);
+  const sid = _git_target_sid(request);
+  const storage = router?.storage;
+  const row = storage && sid ? storage.get_session(sid) : null;
+  const meta = session_worktree.meta_from_row(row);
+  if (!meta) return json_response({ isWorktree: false });
+
+  const st = await session_worktree.status(meta);
+  let branches: string[] = [];
+  const raw = session_worktree.git(meta.repo, ["branch", "--format=%(refname:short)"]);
+  if (raw.code === 0) {
+    branches = raw.stdout.split(/\r?\n/).map((b) => b.trim()).filter((b) => b !== "");
+  }
+  return json_response({ isWorktree: true, ...st, branches });
+}
+
+export async function handle_worktree_overview(request: RequestLike): Promise<ResponseLike> {
+  const router = await _git_router(request);
+  const storage = router?.storage;
+  if (!storage || typeof storage.list_worktree_sessions !== "function") {
+    return json_response({ groups: [] });
+  }
+  const rows = storage.list_worktree_sessions();
+  const known: string[] = [];
+  try {
+    if (router?.workspace) known.push(String(router.workspace));
+    if (typeof storage.list_workspaces === "function") {
+      for (const w of storage.list_workspaces() || []) {
+        if (w?.path) known.push(String(w.path));
+      }
+    }
+  } catch {
+    // fail-open
+  }
+  const groups = await session_worktree.overview(rows, known);
+  return json_response({ groups });
+}
+
+export async function handle_worktree_release(request: RequestLike): Promise<ResponseLike> {
+  const router = await _git_router(request);
+  const storage = router?.storage;
+  if (!storage || typeof storage.list_worktree_sessions !== "function") {
+    return json_response({ error: "没有可用的记录" }, 400);
+  }
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const want = py_strip(py_str(py_dict_get(body, "path", "")));
+  if (!want) return json_response({ error: "缺少工作区路径" }, 400);
+
+  let meta: session_worktree.WorktreeMeta | null = null;
+  let ownerId = "";
+  for (const row of storage.list_worktree_sessions()) {
+    if (py_strip(py_str(py_dict_get(row, "worktree_path", ""))) === want) {
+      meta = session_worktree.meta_from_row(row);
+      ownerId = py_str(py_dict_get(row, "id", ""));
+      break;
+    }
+  }
+  if (!meta) {
+    const repo = py_strip(py_str(py_dict_get(body, "repo", "")));
+    if (repo && session_worktree.inside_worktrees_of(repo, want)) {
+      meta = { repo, path: want, branch: await session_worktree.current_branch(want), base: "" };
+    }
+  }
+  if (!meta) return json_response({ error: "这个目录不是本应用创建的隔离工作区" }, 400);
+
+  const result = await session_worktree.dispose(meta, {});
+  if (!result.ok) {
+    return json_response({ error: result.error, preserved: result.preserved }, 409);
+  }
+  if (ownerId && typeof storage.clear_session_worktree === "function") {
+    try {
+      storage.clear_session_worktree(ownerId);
+    } catch {
+      // row may already be gone
+    }
+  }
+  return json_response({ ok: true, keptBranch: result.keptBranch });
+}
+
+export async function handle_worktree_merge(request: RequestLike): Promise<ResponseLike> {
+  const router = await _git_router(request);
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const sid = _git_target_sid(request, body);
+  const storage = router?.storage;
+  const row = storage && sid ? storage.get_session(sid) : null;
+  const meta = session_worktree.meta_from_row(row);
+  if (!meta) return json_response({ error: "这个对话没有隔离工作区" }, 400);
+
+  const target = py_strip(py_str(py_dict_get(body, "target", "")));
+  const result = await session_worktree.merge_back(meta, target || undefined);
+  if (!result.ok) {
+    return json_response({
+      error: result.error,
+      conflict: result.conflict,
+      code: result.code,
+      conflictFiles: result.conflictFiles,
+    }, result.conflict ? 409 : 400);
+  }
+  return json_response({
+    ok: true,
+    branch: result.branch,
+    target: result.target,
+    message: result.message,
+  });
+}
+
+export async function handle_worktree_remove(request: RequestLike): Promise<ResponseLike> {
+  const router = await _git_router(request);
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const sid = _git_target_sid(request, body);
+  const storage = router?.storage;
+  const row = storage && sid ? storage.get_session(sid) : null;
+  const meta = session_worktree.meta_from_row(row);
+  if (!meta) return json_response({ error: "这个对话没有隔离工作区" }, 400);
+
+  const force = py_dict_get(body, "deleteBranch", null);
+  const result = await session_worktree.dispose(meta, {
+    deleteBranch: force === true ? true : force === false ? false : undefined,
+  });
+  if (!result.ok) {
+    return json_response({ error: result.error, preserved: result.preserved }, 409);
+  }
+  if (sid && storage && typeof storage.clear_session_worktree === "function") {
+    try {
+      storage.clear_session_worktree(sid);
+    } catch {
+      // ignore
+    }
+  }
+  return json_response({ ok: true, keptBranch: result.keptBranch });
+}

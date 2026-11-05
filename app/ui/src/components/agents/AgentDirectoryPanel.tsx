@@ -3,7 +3,10 @@ import {
   CheckCircle2,
   ChevronRight,
   GitBranch,
+  GitFork,
+  GitMerge,
   ListTodo,
+  X,
   Bot,
   Upload,
   Network,
@@ -144,9 +147,16 @@ function SubagentCard({ info }: { info: SubagentInfo }) {
 export function AgentDirectoryPanel({ open, onToggle: _onToggle }: AgentDirectoryPanelProps) {
   const { t } = useTranslation()
   const { toolCalls: liveToolCalls, isWorking, messages, sendMessage, subagents = [] } = useAgentStore()
-  const { status, refresh } = useGitStore()
+  const { status, refresh, worktree, mergeWorktreeInto, disposeWorktree } = useGitStore()
   const [processExpanded, setProcessExpanded] = useState(true)
   const [delegatedExpanded, setDelegatedExpanded] = useState(true)
+  const [worktreeBusy, setWorktreeBusy] = useState<'merge' | 'remove' | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  const [worktreeMsg, setWorktreeMsg] = useState<{
+    kind: 'ok' | 'err'
+    text: string
+    files?: string[]
+  } | null>(null)
 
   useEffect(() => {
     void refresh()
@@ -175,6 +185,70 @@ export function AgentDirectoryPanel({ open, onToggle: _onToggle }: AgentDirector
     sendMessage('请帮我把当前的 所有工作区改动提交并推送到远端仓库。')
   }
 
+  // Isolation only exists while the conversation's own working tree exists; a
+  // directory removed outside the app must not leave a live "merge back" button
+  // pointing at a branch nobody can see any more.
+  const isolated = Boolean(worktree?.isWorktree && worktree.exists !== false)
+  const isolatedDirty = worktree?.dirtyCount ?? 0
+  const isolatedAhead = worktree?.ahead ?? 0
+  const isolatedBehind = worktree?.behind ?? 0
+
+  const mergeHint = !isolated || isolatedAhead === 0
+    ? ''
+    : worktree?.inProgress
+      ? t('agentDir.mergeRepoBusy', '主项目里有一次未完成的{{operation}}，处理完它才能合并', {
+          operation: worktree.operation || '操作',
+        })
+      : worktree?.baseIsBranch && worktree.repoBranch !== worktree.base
+        ? t('agentDir.mergeNeedBase', '主项目当前在 {{current}}，切回 {{base}} 后即可合并', {
+            current: worktree.repoBranch || '游离 HEAD',
+            base: worktree.base || '',
+          })
+        : worktree?.repoDirty
+          ? t('agentDir.mergeRepoDirty', '主项目有未提交改动，先提交或撤销后即可合并')
+          : ''
+
+  const onMergeWorktree = async () => {
+    setWorktreeBusy('merge')
+    setWorktreeMsg(null)
+    try {
+      await mergeWorktreeInto()
+      setWorktreeMsg({
+        kind: 'ok',
+        text: t('agentDir.mergedOk', '已合并回 {{base}}', { base: worktree?.base || '' }),
+      })
+    } catch (e: any) {
+      setWorktreeMsg({
+        kind: 'err',
+        text: e?.message || t('agentDir.mergeFailed', '合并失败'),
+        files: e?.conflictFiles,
+      })
+    } finally {
+      setWorktreeBusy(null)
+    }
+  }
+
+  const onDisposeWorktree = async () => {
+    setWorktreeBusy('remove')
+    setWorktreeMsg(null)
+    try {
+      const { keptBranch } = await disposeWorktree()
+      setConfirmRemove(false)
+      setWorktreeMsg({
+        kind: 'ok',
+        text: keptBranch
+          ? t('agentDir.removedKeptBranch', '隔离工作区已移除，未合并的分支保留为 {{branch}}', {
+              branch: worktree?.branch || '',
+            })
+          : t('agentDir.removedClean', '隔离工作区已移除，改动已合入项目'),
+      })
+    } catch (e: any) {
+      setWorktreeMsg({ kind: 'err', text: e?.message || t('agentDir.removeFailed', '移除失败') })
+    } finally {
+      setWorktreeBusy(null)
+    }
+  }
+
   if (!open) return null
 
   return (
@@ -200,8 +274,119 @@ export function AgentDirectoryPanel({ open, onToggle: _onToggle }: AgentDirector
             <div className="flex h-[18px] min-w-0 items-center gap-2 pl-1.5">
               <GitBranch className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
               <span className="text-xs font-medium min-w-0 flex-1 truncate">{t('agentDir.gitTools', 'Git 工具')}</span>
-              <BranchPicker compact />
+              {worktree?.isWorktree ? null : <BranchPicker compact />}
             </div>
+
+            {worktree?.isWorktree && (
+              <div className="rounded-lg border border-primary/25 bg-primary/[0.05] p-2 space-y-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <GitFork className="h-3 w-3 text-primary shrink-0" />
+                  <span className="text-[11px] font-medium shrink-0">
+                    {t('agentDir.isolatedWorktree', '隔离工作区')}
+                  </span>
+                  <span
+                    className="text-[11px] font-mono text-muted-foreground min-w-0 truncate"
+                    title={worktree.path}
+                  >
+                    {worktree.branch}
+                  </span>
+                  {isolated && (isolatedAhead > 0 || isolatedBehind > 0) && (
+                    <span className="ml-auto text-[10px] font-mono tabular-nums text-muted-foreground shrink-0">
+                      {isolatedAhead > 0 && <span className="text-success">↑{isolatedAhead}</span>}
+                      {isolatedBehind > 0 && <span className="ml-1 text-warning">↓{isolatedBehind}</span>}
+                    </span>
+                  )}
+                </div>
+
+                {isolated ? (
+                  <>
+                    <p className="text-[10px] text-muted-foreground leading-snug">
+                      {t('agentDir.isolatedBase', '基线')}{' '}
+                      <span className="font-mono">{worktree.baseIsBranch ? worktree.base : (worktree.base || '').slice(0, 8)}</span>
+                      {isolatedDirty > 0 ? (
+                        <span className="text-warning">
+                          {' · '}{t('agentDir.isolatedUncommitted', '未提交改动')} {isolatedDirty}
+                        </span>
+                      ) : null}
+                    </p>
+                    {mergeHint && (
+                      <p className="text-[10px] text-warning/90 leading-snug">{mergeHint}</p>
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => { void onMergeWorktree() }}
+                        disabled={isolatedAhead === 0 || mergeHint !== '' || worktreeBusy !== null}
+                        className={cn(
+                          'text-[11px] px-2 py-1 rounded-md transition-colors flex items-center gap-1 min-w-0',
+                          isolatedAhead > 0 && mergeHint === '' && worktreeBusy === null
+                            ? 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs cursor-pointer'
+                            : 'bg-muted text-muted-foreground cursor-not-allowed opacity-50',
+                        )}
+                      >
+                        <GitMerge className="h-3 w-3 shrink-0" />
+                        <span className="truncate">
+                          {isolatedAhead > 0
+                            ? t('agentDir.mergeBack', '合并回 {{base}}', { base: worktree.base || '' })
+                            : t('agentDir.alreadyMerged', '已与基线一致')}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { if (confirmRemove) void onDisposeWorktree(); else setConfirmRemove(true) }}
+                        onBlur={() => setConfirmRemove(false)}
+                        disabled={worktreeBusy !== null}
+                        className={cn(
+                          'text-[11px] px-2 py-1 rounded-md transition-colors flex items-center gap-1 shrink-0',
+                          confirmRemove
+                            ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90 cursor-pointer'
+                            : 'bg-muted text-muted-foreground hover:bg-muted/70 cursor-pointer',
+                          worktreeBusy !== null && 'opacity-50 cursor-not-allowed',
+                        )}
+                      >
+                        <X className="h-3 w-3" />
+                        {confirmRemove
+                          ? t('agentDir.confirmRemove', '确认移除')
+                          : t('agentDir.removeIsolation', '移除隔离')}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[10px] text-muted-foreground leading-snug">
+                      {t('agentDir.worktreeGone', '隔离目录已不存在，改动仍保存在分支上。')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => { void onDisposeWorktree() }}
+                      disabled={worktreeBusy !== null}
+                      className="text-[11px] px-2 py-1 rounded-md bg-muted text-muted-foreground hover:bg-muted/70 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <X className="h-3 w-3" />
+                      {t('agentDir.backToProject', '回到项目目录')}
+                    </button>
+                  </>
+                )}
+
+                {worktreeMsg && (
+                  <div
+                    className={cn(
+                      'text-[10px] rounded p-1.5 leading-snug',
+                      worktreeMsg.kind === 'ok' ? 'bg-success/15 text-success' : 'bg-destructive/15 text-destructive',
+                    )}
+                  >
+                    <p>{worktreeMsg.text}</p>
+                    {worktreeMsg.files && worktreeMsg.files.length > 0 && (
+                      <ul className="mt-1 list-disc list-inside font-mono text-[9px]">
+                        {worktreeMsg.files.map((f: string) => (
+                          <li key={f}>{f}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex items-center justify-between text-xs pt-1 border-t border-border/20">
               <div className="flex items-center gap-2">

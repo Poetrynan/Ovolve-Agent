@@ -196,3 +196,144 @@ export async function fetchGitDiff(path?: string): Promise<GitFileDiffResult> {
   if (!res.ok) throw new Error(`git diff ${res.status}`)
   return res.json()
 }
+/** One conversation's isolated working tree, as the right rail renders it. */
+export interface WorktreeStatusPayload {
+  isWorktree: boolean
+  exists?: boolean
+  repo?: string
+  path?: string
+  branch?: string
+  base?: string
+  baseIsBranch?: boolean
+  currentBranch?: string
+  dirty?: boolean
+  dirtyCount?: number
+  ahead?: number
+  behind?: number
+  merged?: boolean
+  repoBranch?: string
+  repoDirty?: boolean
+  /** The project folder is mid-merge / mid-rebase, so nothing can land there. */
+  inProgress?: boolean
+  operation?: string
+  branches?: string[]
+}
+
+/** Never throws: a missing binding and an unreachable backend both just mean
+ *  "this conversation is not isolated", which is the common case. */
+export async function fetchWorktreeStatus(): Promise<WorktreeStatusPayload> {
+  try {
+    const sp = sessionParam()
+    const res = await apiFetch(`${API_BASE}/api/worktree/status${sp ? `?${sp}` : ''}`)
+    if (!res.ok) return { isWorktree: false }
+    return await res.json()
+  } catch {
+    return { isWorktree: false }
+  }
+}
+
+export class WorktreeMergeError extends Error {
+  /** Why it failed and, for a clash, which files — the panel renders these
+   *  instead of the prose so the user can see exactly what to open. */
+  constructor(
+    message: string,
+    readonly code = '',
+    readonly conflictFiles: string[] = [],
+  ) {
+    super(message)
+    this.name = 'WorktreeMergeError'
+  }
+}
+
+export async function mergeWorktree(target?: string): Promise<void> {
+  const sid = useAgentStore.getState().sessionId
+  const res = await apiFetch(`${API_BASE}/api/worktree/merge`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sid, target: target || '' }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new WorktreeMergeError(
+      err.error || `merge failed (${res.status})`,
+      String(err.code ?? ''),
+      Array.isArray(err.conflictFiles) ? err.conflictFiles.map(String) : [],
+    )
+  }
+}
+
+/** Tear the isolated tree down. Returns whether the branch survived. */
+export async function removeWorktree(deleteBranch?: boolean): Promise<{ keptBranch: boolean }> {
+  const sid = useAgentStore.getState().sessionId
+  const res = await apiFetch(`${API_BASE}/api/worktree/remove`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(
+      deleteBranch === undefined ? { session_id: sid } : { session_id: sid, deleteBranch },
+    ),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.error || `remove worktree failed (${res.status})`)
+  }
+  return res.json()
+}
+
+export interface WorktreeOverviewEntry {
+  sessionId: string
+  title: string
+  path: string
+  branch: string
+  base: string
+  exists: boolean
+  ahead: number
+  dirtyCount: number
+  /** Git still registers this tree but no conversation owns it. */
+  orphan: boolean
+  /** When this checkout appeared on disk — what "the oldest" is measured by. */
+  createdAtMs: number
+}
+
+export interface WorktreeOverviewGroup {
+  repo: string
+  root: string
+  repoBranch: string
+  repoDirty: boolean
+  operation: string
+  entries: WorktreeOverviewEntry[]
+}
+
+/** Every isolation across every project — the janitor's view of the feature.
+ *  @param strict the settings panel has to tell "nothing to clean up" apart from
+ *         "can't reach the backend", so it asks for the failure instead of []. */
+export async function fetchWorktreeOverview(strict = false): Promise<WorktreeOverviewGroup[]> {
+  try {
+    const res = await apiFetch(`${API_BASE}/api/worktree/overview`)
+    if (!res.ok) {
+      if (strict) throw new Error(`worktree overview ${res.status}`)
+      return []
+    }
+    const data = await res.json()
+    return Array.isArray(data?.groups) ? data.groups : []
+  } catch (e) {
+    if (strict) throw e
+    return []
+  }
+}
+
+/** Release one isolation by path, including leftovers no conversation points at. */
+export async function releaseWorktree(
+  path: string,
+  repo: string,
+): Promise<{ keptBranch: boolean }> {
+  const res = await apiFetch(`${API_BASE}/api/worktree/release`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path, repo }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.error || `release worktree failed (${res.status})`)
+  }
+  return res.json()
+}

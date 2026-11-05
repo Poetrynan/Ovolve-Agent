@@ -181,6 +181,7 @@ import {
   py_type_name,
   PyAttributeErrorP,
   PyTypeErrorP,
+  SERVER_STATE,
 } from "./http_server_keys.js";
 import {
   short as util_short,
@@ -3070,9 +3071,17 @@ export class WebSocketHandler {
       await this._send_error(ws, "先选择项目，再在这个项目里创建副本");
       return;
     }
+    const wtCfg = (SERVER_STATE._CONFIG && (SERVER_STATE._CONFIG.worktree as any)) || {};
+    const fetchUpstream = wtCfg.fetchUpstreamBeforeCreate === true;
+    const autoCleanup = wtCfg.autoRemoveEnabled !== false;
+    let keepCount = Number(wtCfg.autoRemoveLimit ?? 15);
+    if (!Number.isFinite(keepCount)) keepCount = 15;
+    keepCount = Math.min(100, Math.max(1, Math.floor(keepCount)));
+
     const made = await session_worktree.create(repo, {
       name: py_strip(py_str(title)) || "chat",
       base: py_strip(py_or(gd(payload, "startingPoint", ""), "") as string),
+      fetchUpstream,
     });
     if (!made.ok) {
       await this._send_error(ws, made.error);
@@ -3081,11 +3090,19 @@ export class WebSocketHandler {
     const result = router.new_session(title, made.meta.path, made.meta);
     if (!result.ok) {
       // The conversation never came to life, so its copy is garbage now.
-      await session_worktree.dispose(made.meta);
+      await session_worktree.dispose(made.meta, { deleteBranch: true });
       await this._send_error(ws, result.error);
       return;
     }
     await this._switch_and_reply(ws, result.value);
+    if (autoCleanup && router.storage && typeof router.storage.list_worktree_sessions === "function") {
+      try {
+        const rows = router.storage.list_worktree_sessions();
+        await session_worktree.auto_remove(repo, rows, { keep: keepCount });
+      } catch {
+        // fail-open
+      }
+    }
   }
 
   /** Read a conversation's copy binding, or null when it owns none. */

@@ -100,6 +100,11 @@ export function worktrees_root(repo: string): string {
   return path.join(path.dirname(resolved), `${path.basename(resolved)}.worktrees`);
 }
 
+/** Public containment check: is `target` a folder we created under `repo`? */
+export function inside_worktrees_of(repo: string, target: string): boolean {
+  return Boolean(repo) && is_dir(repo) && inside(worktrees_root(repo), target);
+}
+
 function slugify(raw: string): string {
   const cleaned = String(raw || "")
     .toLowerCase()
@@ -250,9 +255,82 @@ export type CreateResult =
  * there on purpose: half-finished work is not a base anyone can merge back
  * onto, and copying it would make every later merge conflict for no reason.
  */
+/** Transports that run a program on this machine instead of talking to a host. */
+const _LOCAL_TRANSPORT = /^(ext|fd)::/i;
+
+/** A remote name and a branch name that are safe to paste into a refspec. */
+const _REF_PART_OK = /^[A-Za-z0-9][A-Za-z0-9._\/-]*$/;
+
+export interface UpstreamFetch {
+  /** What to fork from: the upstream tip when the base can fast-forward onto it,
+   *  otherwise the base that was asked for. */
+  revision: string;
+  /** True only when `revision` is the freshly fetched upstream tip. */
+  advanced: boolean;
+  /** The upstream branch that was fetched, or "" when there was nothing to fetch. */
+  upstream: string;
+  /** Why nothing was fetched, in the user's language. "" when it worked. */
+  note: string;
+}
+
+export async function fetch_upstream(
+  repo: string,
+  base: string,
+  timeout_s = 60,
+): Promise<UpstreamFetch> {
+  const kept = (upstream: string, note: string): UpstreamFetch => ({
+    revision: base,
+    advanced: false,
+    upstream,
+    note,
+  });
+  if (!repo || !is_dir(repo) || !revision_arg_ok(base)) return kept("", "起点名称不可用，跳过获取");
+
+  const up = git(repo, ["rev-parse", "--abbrev-ref", `${base}@{upstream}`]);
+  const upstream = up.code === 0 ? up.stdout.trim() : "";
+  if (!upstream || upstream === "HEAD" || upstream === `${base}@{upstream}`) {
+    return kept("", "这个起点没有上游分支");
+  }
+  const slash = upstream.indexOf("/");
+  const remote = upstream.slice(0, slash);
+  const remoteBranch = upstream.slice(slash + 1);
+  if (slash <= 0 || !_REF_PART_OK.test(remote) || !_REF_PART_OK.test(remoteBranch)) {
+    return kept(upstream, "上游名称无法安全使用，跳过获取");
+  }
+
+  const url = git(repo, ["config", "--get", `remote.${remote}.url`]);
+  const remoteUrl = url.code === 0 ? url.stdout.trim() : "";
+  if (!remoteUrl) return kept(upstream, "这个远端没有地址，跳过获取");
+  if (_LOCAL_TRANSPORT.test(remoteUrl)) {
+    return kept(upstream, "远端地址不是常规传输协议，已拒绝获取");
+  }
+
+  const tracking = `refs/remotes/${remote}/${remoteBranch}`;
+  const fetched = git(
+    repo,
+    [
+      "-c", "credential.helper=",
+      "fetch", "--no-tags", "--force",
+      remote,
+      `+refs/heads/${remoteBranch}:${tracking}`,
+    ],
+    timeout_s,
+  );
+  if (fetched.code !== 0) {
+    return kept(upstream, `获取上游更新失败：${(fetched.stderr || fetched.stdout).trim().slice(0, 200)}`);
+  }
+
+  const ff = git(repo, ["merge-base", "--is-ancestor", base, tracking]);
+  if (ff.code !== 0) {
+    return kept(upstream, "本地起点包含未推送到上游的提交，保持本地版本分叉");
+  }
+
+  return { revision: tracking, advanced: true, upstream, note: "" };
+}
+
 export async function create(
   repo_dir: string,
-  opts: { name?: string; base?: string } = {},
+  opts: { name?: string; base?: string; fetchUpstream?: boolean } = {},
 ): Promise<CreateResult> {
   const top = await repo_toplevel(repo_dir);
   if (!top) {
@@ -294,7 +372,8 @@ export async function create(
     const wt_path = path.join(root, path.basename(branch));
     if (fs.existsSync(wt_path) || (await branch_exists(top, branch))) continue;
 
-    const add = git(top, ["worktree", "add", "-b", branch, wt_path, base], 180);
+    const track: string[] = start === base ? [] : ["-c", "branch.autoSetupMerge=false"];
+    const add = git(top, [...track, "worktree", "add", "-b", branch, wt_path, start], 180);
     if (add.code === 0) {
       return { ok: true, meta: { repo: top, path: path.resolve(wt_path), branch, base } };
     }
@@ -560,4 +639,237 @@ export async function dispose(
     res.keptBranch = branchAlive;
   }
   return res;
+}
+
+
+export interface ActiveWorktree {
+  path: string;
+  branch: string;
+  head: string;
+}
+
+/** `git worktree list --porcelain`, parsed. */
+export function parse_worktree_list(stdout: string): ActiveWorktree[] {
+  const rows: ActiveWorktree[] = [];
+  let cur: ActiveWorktree = { path: "", branch: "", head: "" };
+  const flush = () => {
+    if (cur.path) rows.push(cur);
+    cur = { path: "", branch: "", head: "" };
+  };
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) {
+      flush();
+      continue;
+    }
+    if (line.startsWith("worktree ")) cur.path = line.slice("worktree ".length);
+    else if (line.startsWith("HEAD ")) cur.head = line.slice("HEAD ".length);
+    else if (line.startsWith("branch ")) cur.branch = line.slice("branch ".length).replace("refs/heads/", "");
+  }
+  flush();
+  return rows;
+}
+
+export async function list_active(repo: string): Promise<ActiveWorktree[]> {
+  if (!is_dir(repo)) return [];
+  const r = git(repo, ["worktree", "list", "--porcelain"]);
+  return r.code === 0 ? parse_worktree_list(r.stdout) : [];
+}
+
+/** Drop metadata for worktrees whose directory vanished (crash, manual delete). */
+export async function prune(repo: string): Promise<void> {
+  if (!is_dir(repo)) return;
+  git(repo, ["worktree", "prune"]);
+}
+
+export interface OverviewEntry {
+  sessionId: string;
+  title: string;
+  path: string;
+  branch: string;
+  base: string;
+  exists: boolean;
+  ahead: number;
+  dirtyCount: number;
+  /** No conversation owns this tree any more — it is only ever a leftover. */
+  orphan: boolean;
+  /** When this checkout was made, used to decide what counts as "the oldest". */
+  createdAtMs: number;
+}
+
+export interface OverviewGroup {
+  repo: string;
+  root: string;
+  repoBranch: string;
+  repoDirty: boolean;
+  operation: string;
+  entries: OverviewEntry[];
+}
+
+function _created_ms(p: string): number {
+  try {
+    const st = fs.statSync(p);
+    const born = Number(st.birthtimeMs || 0);
+    return born > 0 ? born : Number(st.mtimeMs || 0);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Every isolation the app created, grouped by the project folder it came from.
+ */
+export async function overview(
+  rows: Array<Record<string, any>>,
+  knownRepos: string[] = [],
+): Promise<OverviewGroup[]> {
+  const byRepo = new Map<string, Array<Record<string, any>>>();
+  const repos = new Set<string>();
+  for (const row of rows) {
+    const repo = String(row?.worktree_repo ?? "").trim();
+    if (!repo || !String(row?.worktree_path ?? "").trim()) continue;
+    if (!repos.has(repo)) {
+      repos.add(repo);
+      byRepo.set(repo, []);
+    }
+    byRepo.get(repo)!.push(row);
+  }
+  for (const repo of knownRepos) {
+    const r = String(repo || "").trim();
+    if (r && !repos.has(r) && is_dir(worktrees_root(r))) {
+      repos.add(r);
+      byRepo.set(r, []);
+    }
+  }
+
+  const groups: OverviewGroup[] = [];
+  for (const repo of repos) {
+    const bound = (byRepo.get(repo) ?? [])
+      .map((row) => ({ row, meta: meta_from_row(row) }))
+      .filter((x) => x.meta !== null) as Array<{ row: Record<string, any>; meta: WorktreeMeta }>;
+    const root = worktrees_root(repo);
+    const group: OverviewGroup = {
+      repo,
+      root,
+      repoBranch: "",
+      repoDirty: false,
+      operation: "",
+      entries: [],
+    };
+    groups.push(group);
+    if (!is_dir(repo)) continue;
+
+    group.repoBranch = await current_branch(repo);
+    const repoStatus = git(repo, ["status", "--porcelain"]);
+    group.repoDirty = repoStatus.code === 0 && Boolean(repoStatus.stdout.trim());
+    group.operation = operation_state_label(await repo_operation_state(repo));
+
+    const seen = new Set<string>();
+    for (const { row, meta } of bound) {
+      seen.add(path_key(meta.path));
+      const st = await status(meta);
+      group.entries.push({
+        sessionId: String(row?.id ?? ""),
+        title: String(row?.title ?? ""),
+        path: meta.path,
+        branch: meta.branch,
+        base: meta.base,
+        exists: st.exists,
+        ahead: st.ahead,
+        dirtyCount: st.dirtyCount,
+        orphan: false,
+        createdAtMs: _created_ms(meta.path),
+      });
+    }
+
+    // git's own registry: what it still considers a live worktree.
+    for (const active of await list_active(repo)) {
+      if (!inside(root, active.path) || seen.has(path_key(active.path))) continue;
+      seen.add(path_key(active.path));
+      group.entries.push({
+        sessionId: "",
+        title: "",
+        path: path.resolve(active.path),
+        branch: active.branch,
+        base: "",
+        exists: true,
+        ahead: 0,
+        dirtyCount: 0,
+        orphan: true,
+        createdAtMs: _created_ms(path.resolve(active.path)),
+      });
+    }
+
+    // The folder on disk: catches a tree git already forgot after a crash
+    let dirents: fs.Dirent[] = [];
+    try {
+      dirents = fs.readdirSync(root, { withFileTypes: true });
+    } catch {
+      dirents = [];
+    }
+    for (const d of dirents) {
+      if (!d.isDirectory()) continue;
+      const full = path.join(root, d.name);
+      if (seen.has(path_key(full))) continue;
+      seen.add(path_key(full));
+      group.entries.push({
+        sessionId: "",
+        title: "",
+        path: full,
+        branch: await current_branch(full),
+        base: "",
+        exists: true,
+        ahead: 0,
+        dirtyCount: 0,
+        orphan: true,
+        createdAtMs: _created_ms(full),
+      });
+    }
+  }
+  return groups.filter((g) => g.entries.length > 0);
+}
+
+export interface SweepOutcome {
+  removed: Array<{ path: string; branch: string; keptBranch: boolean }>;
+  skipped: Array<{ path: string; reason: string }>;
+  failed: Array<{ path: string; error: string }>;
+}
+
+export async function auto_remove(
+  repo: string,
+  rows: Array<Record<string, any>>,
+  opts: { keep: number },
+): Promise<SweepOutcome> {
+  const outcome: SweepOutcome = { removed: [], skipped: [], failed: [] };
+  const target = String(repo || "").trim();
+  if (!target || !is_dir(target)) return outcome;
+  const keep = Math.floor(Number(opts.keep));
+  if (!Number.isFinite(keep) || keep < 0) return outcome;
+
+  const mine = rows.filter((r) => String(r?.worktree_repo ?? "").trim() === target);
+  const [group] = await overview(mine, [target]);
+  if (!group) return outcome;
+
+  const present = group.entries.filter((e) => e.exists);
+  present.sort((a, b) => b.createdAtMs - a.createdAtMs || a.path.localeCompare(b.path));
+
+  for (const entry of present.slice(keep)) {
+    if (!entry.orphan) {
+      outcome.skipped.push({ path: entry.path, reason: "仍被某个对话占用" });
+      continue;
+    }
+    const meta: WorktreeMeta = {
+      repo: target,
+      path: entry.path,
+      branch: entry.branch,
+      base: entry.base,
+    };
+    const done = await dispose(meta, {});
+    if (!done.ok) {
+      outcome.failed.push({ path: entry.path, error: done.error || "清理失败" });
+      continue;
+    }
+    outcome.removed.push({ path: entry.path, branch: entry.branch, keptBranch: done.keptBranch });
+  }
+  return outcome;
 }

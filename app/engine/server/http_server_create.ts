@@ -247,6 +247,11 @@ export const ROUTE_TABLE: readonly RouteSpec[] = [
   { m: "POST", p: "/api/git/restore", h: "handle_git_restore", seg: "S8", src: 7296, parse: "json=await request.json() / except Exception -> {}", seams: ["S8:_git_router->sessionHost", "app:ROUTER_KEY", "subprocess:gitProc"] },
   { m: "POST", p: "/api/git/checkout", h: "handle_git_checkout", seg: "S8", src: 7338, parse: "json=await request.json() / except Exception -> {}", seams: ["S8:_git_router->sessionHost", "app:ROUTER_KEY", "subprocess:gitProc"] },
   { m: "POST", p: "/api/git/branch", h: "handle_git_create_branch", seg: "S8", src: 7374, parse: "json=await request.json() / except Exception -> {}", seams: ["S8:_git_router->sessionHost", "app:ROUTER_KEY", "subprocess:gitProc"] },
+  { m: "GET", p: "/api/worktree/status", h: "handle_worktree_status", seg: "S8", src: 9216, parse: "none", seams: ["sessionWorktree"] },
+  { m: "GET", p: "/api/worktree/overview", h: "handle_worktree_overview", seg: "S8", src: 9231, parse: "none", seams: ["sessionWorktree"] },
+  { m: "POST", p: "/api/worktree/release", h: "handle_worktree_release", seg: "S8", src: 9253, parse: "json=await request.json() / except Exception -> {}", seams: ["sessionWorktree"] },
+  { m: "POST", p: "/api/worktree/merge", h: "handle_worktree_merge", seg: "S8", src: 9310, parse: "json=await request.json() / except Exception -> {}", seams: ["sessionWorktree"] },
+  { m: "POST", p: "/api/worktree/remove", h: "handle_worktree_remove", seg: "S8", src: 9342, parse: "json=await request.json() / except Exception -> {}", seams: ["sessionWorktree"] },
   { m: "GET", p: "/api/git/commit-message", h: "handle_git_commit_message", seg: "S9", src: 7549, parse: "none · query:unstaged,model", seams: ["S8:_git_router->sessionHost", "S9:_llm_callback_for", "modelRegistry", "gitTrust"] },
   { m: "POST", p: "/api/git/commit", h: "handle_git_commit", seg: "S9", src: 7583, parse: "json=await request.json() / except Exception -> {}", seams: ["S8:_git_router->sessionHost", "app:ROUTER_KEY", "subprocess:gitProc", "S8:_resolve_git_repo", "gitTrust", "S8:_parse_porcelain"] },
   { m: "POST", p: "/api/git/push", h: "handle_git_push", seg: "S9", src: 7687, parse: "none", seams: ["S8:_git_router->sessionHost", "app:ROUTER_KEY", "subprocess:gitProc", "S8:_resolve_git_repo"] },
@@ -345,6 +350,11 @@ export type HandlerName =
   | "handle_git_push"
   | "handle_git_restore"
   | "handle_git_status"
+  | "handle_worktree_status"
+  | "handle_worktree_overview"
+  | "handle_worktree_release"
+  | "handle_worktree_merge"
+  | "handle_worktree_remove"
   | "handle_goal_contract"
   | "handle_goal_events"
   | "handle_goal_iterations"

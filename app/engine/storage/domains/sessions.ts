@@ -95,6 +95,8 @@ export interface SessionsDomainI {
   get_workspace_settings(path: string): JsonDict;
   set_workspace_settings(path: string, settings: JsonDict | null): JsonDict | void;
   get_session(sid: string): JsonDict | null;
+  clear_session_worktree(sid: string): void;
+  list_worktree_sessions(): JsonDict[];
   delete_session(sid: string): Result<string>;
   rename_session(sid: string, title: string): Result<string>;
   set_session_pinned(sid: string, pinned: boolean | number): Result<boolean>;

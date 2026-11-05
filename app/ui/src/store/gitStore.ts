@@ -6,9 +6,13 @@ import {
   createAndCheckoutBranch,
   fetchGitBranches,
   fetchGitStatus,
+  fetchWorktreeStatus,
+  mergeWorktree,
   pushBranch,
+  removeWorktree,
   restoreGitChanges,
   type CommitResult,
+  type WorktreeStatusPayload,
 } from '@lib/gitApi'
 import { useAgentStore } from '@store/agentStore'
 
@@ -22,6 +26,8 @@ let _timer: number | null = null
 interface GitState {
   status: GitStatus | null
   branches: string[]
+  /** Null until the first fetch; `isWorktree: false` for ordinary chats. */
+  worktree: WorktreeStatusPayload | null
   loading: boolean
   error: string | null
   refresh: (opts?: { background?: boolean }) => Promise<void>
@@ -31,11 +37,14 @@ interface GitState {
   /** Commit from the panel. Empty message → backend drafts one with `model`. */
   commit: (opts: { message: string; includeUnstaged: boolean; push: boolean; model?: string }) => Promise<CommitResult>
   push: () => Promise<void>
+  mergeWorktreeInto: (target?: string) => Promise<void>
+  disposeWorktree: (deleteBranch?: boolean) => Promise<{ keptBranch: boolean }>
 }
 
 export const useGitStore = create<GitState>((set, get) => ({
   status: null,
   branches: [],
+  worktree: null,
   loading: false,
   error: null,
 
@@ -92,6 +101,24 @@ export const useGitStore = create<GitState>((set, get) => ({
   push: async () => {
     await pushBranch()
     await get().refresh()
+  },
+
+  mergeWorktreeInto: async (target) => {
+    try {
+      await mergeWorktree(target)
+    } finally {
+      // A refusal is itself a state change to re-read: the main folder may have
+      // moved off the base branch since the panel last polled.
+      await get().refresh()
+    }
+  },
+
+  disposeWorktree: async (deleteBranch) => {
+    const result = await removeWorktree(deleteBranch)
+    // The conversation now points at the project folder, so every panel above
+    // this one is looking at a different repository state until we re-read it.
+    await get().refresh()
+    return result
   },
 }))
 

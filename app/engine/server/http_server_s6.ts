@@ -1983,6 +1983,27 @@ export async function handle_update_settings(
     applied.push("shadow"); // 源 4938
   }
 
+  /* ── 9) worktree：fetchUpstreamBeforeCreate / autoRemoveEnabled / autoRemoveLimit ── */
+  const worktree_patch = py_or(py_dict_get(patch, "worktree", null), {});
+  if (py_truth(worktree_patch) && Object.keys(worktree_patch as object).length) {
+    const current = py_setdefault(SERVER_STATE._CONFIG, "worktree", {});
+    for (const key of ["fetchUpstreamBeforeCreate", "autoRemoveEnabled"]) {
+      if (py_contains(worktree_patch, key)) {
+        py_dict_set(current, key, !!py_dict_get(worktree_patch, key, false));
+      }
+    }
+    if (py_contains(worktree_patch, "autoRemoveLimit")) {
+      let n: number;
+      try {
+        n = py_int(py_dict_get(worktree_patch, "autoRemoveLimit", 15));
+      } catch {
+        n = 15;
+      }
+      py_dict_set(current, "autoRemoveLimit", Math.min(100, Math.max(1, Math.floor(n))));
+    }
+    applied.push("worktree");
+  }
+
   /* ── 9) 落盘与响应（源 4940–4945）── */
   try {
     _persist_config(seams); // 源 4941（S6a helper 复用：open+dump+replace 全走缝，零真写盘）

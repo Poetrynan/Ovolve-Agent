@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   Palette, Bot, Shield, Brain, MessageSquare,
-  Settings2, Check, Loader2, Bell,
+  Settings2, Check, Loader2, Bell, FolderGit2,
   MonitorDown, Trash2, Gauge, EyeOff, Terminal, ShieldCheck, Layers,
 } from 'lucide-react'
 import { API_BASE, apiFetch } from '@lib/api'
@@ -27,6 +27,7 @@ import { MemorySettings } from '@components/settings/MemorySettings'
 import { MemoryDiagnostics } from '@components/settings/MemoryDiagnostics'
 import { WikiClaims } from '@components/settings/WikiClaims'
 import { HooksSettings } from '@components/settings/HooksSettings'
+import { WorktreeSettings } from '@components/settings/WorktreeSettings'
 import { SandboxProtectionStatus } from '@components/settings/SandboxProtectionStatus'
 import { SegmentedControl } from '@components/ui/SegmentedControl'
 
@@ -72,7 +73,7 @@ const RULE_SCOPE_LABEL: Record<string, string> = {
 
 type SectionId =
   | 'general' | 'guide' | 'models' | 'permissions' | 'privacy'
-  | 'behavior' | 'memory' | 'context' | 'hooks'
+  | 'behavior' | 'memory' | 'context' | 'hooks' | 'worktree'
 
 /** Feature pages that MOVED out of Settings to their own top-level routes.
  *  A stale `/settings/skills` link (bookmark, old nudge) should land on the
@@ -386,7 +387,7 @@ function PermissionsOverviewGroup() {
   )
 }
 
-const ALL_SECTIONS = ['general', 'models', 'permissions', 'privacy', 'behavior', 'memory', 'context', 'hooks']
+const ALL_SECTIONS = ['general', 'models', 'permissions', 'privacy', 'behavior', 'memory', 'context', 'hooks', 'worktree']
 
 /**
  * 搜索与出站（Handoff 后续批）：工具内置 HTTP 请求（搜索/网页抓取）的
@@ -530,6 +531,12 @@ function OutboundSettingsGroup() {
       { id: 'behavior', labelKey: 'settingsPage.tabs.behavior', icon: Gauge },
       { id: 'memory', labelKey: 'settingsPage.tabs.memory', icon: Brain },
       { id: 'context', labelKey: 'settingsPage.tabs.context', icon: Layers },
+    ],
+  },
+  {
+    labelKey: 'settingsPage.groups.workspace',
+    items: [
+      { id: 'worktree', labelKey: 'settingsPage.tabs.worktree', icon: FolderGit2 },
     ],
   },
   {
@@ -1422,6 +1429,15 @@ export default function SettingsPage() {
               description={t('settingsPage.hooks.desc', 'Extend agent behaviour with lifecycle hooks — inject context, deny tool calls, or react to events. Configured via hooks.json.')}
             >
               <HooksSettings />
+            </SettingSection>
+          )}
+
+          {active === 'worktree' && (
+            <SettingSection
+              title={t('settingsPage.tabs.worktree')}
+              description={t('settingsPage.worktree.sectionDesc', '并行对话各自拥有一份代码：从哪个分支开始、留多少份、什么时候清理，都在这里。')}
+            >
+              <WorktreeSettings />
             </SettingSection>
           )}
         </div>
