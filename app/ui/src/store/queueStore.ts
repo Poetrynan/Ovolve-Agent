@@ -9,24 +9,30 @@
 //   3. Reconnect/refresh get the snapshot from the server immediately on connect.
 //
 // The local `items` array is a dumb projection — UI components read it for
-// rendering the QueuePanel, drag-sort, edit-in-place, etc. DnD produces an
-// optimistic reorder that gets confirmed/corrected by the next `queue_state`.
+// rendering the QueuePanel and drag-sort. Reordering is optimistic (the rows
+// move on pointer-up) and the next `queue_state` confirms or corrects it.
 import { create } from 'zustand'
+import type { ContextRef } from '@store/composerContextStore'
 
 /** How a queued prompt asked to be delivered. */
 export type QueueDelivery = 'queue' | 'steer'
 
-/** Where a queued prompt is in its lifecycle. */
-export type QueueItemState = 'waiting' | 'editing' | 'dispatching'
-
 export interface QueuedPrompt {
   id: string
-  /** The full prompt text, context refs already serialized in. */
+  /**
+   * The prompt text. Non-resolvable mentions (@skill/@session/@subagent) are
+   * already serialized into it by the composer; resolvable ones are NOT — they
+   * ride on `contextRefs` and are resolved only when the prompt is taken.
+   */
   text: string
   delivery: QueueDelivery
-  state: QueueItemState
   /** When it was enqueued — used for the "等待 3 分钟" label. */
   queuedAt: number
+  /**
+   * Resolvable refs that rode along (@file/@dir/@git_diff/@image). Empty for a
+   * text-only prompt. Restored into the composer when the item is withdrawn.
+   */
+  contextRefs: ContextRef[]
   /**
    * Why this ended up queued instead of doing what the user expected (2.4).
    * Empty when the outcome matched the request; a one-line explanation when it
@@ -42,27 +48,76 @@ interface QueueState {
   items: QueuedPrompt[]
   paused: boolean
   pauseReason: PauseReason
-  editingId: string | null
+  /**
+   * Bumped ONLY by `applySnapshot` — it is the receipt for "the backend
+   * answered". The panel records a mutation it has sent, and the next snapshot
+   * is what confirms or refutes it. Our own optimistic writes deliberately do
+   * NOT bump it, so a real snapshot is always distinguishable from our echo.
+   */
+  snapshotRev: number
 
   /** Apply a full snapshot from the backend `queue_state` event. */
   applySnapshot: (payload: { items: any[]; paused: boolean; pauseReason: string | null }) => void
 
-  // Local-only for inline editing UX (no WS round-trip needed):
-  beginEdit: (id: string) => void
-  endEdit: () => void
-
-  // Convenience selectors:
   /** Number of items waiting. */
   depth: () => number
 }
 
+/**
+ * Move `activeId` into `overId`'s slot — the same move a drag or an arrow-key
+ * press makes. Pure and total: an unknown id or a no-op returns the input
+ * UNCHANGED (same reference), so a caller can skip the round-trip.
+ */
+export function reorderQueued(
+  items: QueuedPrompt[],
+  activeId: string,
+  overId: string,
+): QueuedPrompt[] {
+  const from = items.findIndex((i) => i.id === activeId)
+  const to = items.findIndex((i) => i.id === overId)
+  if (from < 0 || to < 0 || from === to) return items
+  const next = [...items]
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved!)
+  return next
+}
+
+/**
+ * The 插话 delivery contract — and the reason it is a named constant.
+ *
+ * The backend's steer handler treats `immediate` / `urgent_interrupt` as the
+ * signal to hard-preempt the running turn. `agentStore.steer` defaults BOTH to
+ * true, so a call that omits them stops the work in flight and reads as 打断 —
+ * the opposite of what 插话 promises. Every 插话 entry point goes through here
+ * so the panel button and the composer shortcut cannot drift apart.
+ */
+export const QUEUE_STEER_OPTIONS = { immediate: false, urgent_interrupt: false } as const
+
+/**
+ * Which refs count as ATTACHMENTS. The queue row only uses this to print a
+ * count, and withdraw uses it again to route them back to the attachment tray —
+ * one definition, so "what is an attachment" cannot drift between the two.
+ */
+export const ATTACHMENT_REF_KINDS: readonly string[] = ['file', 'image']
+
+export function attachmentCountOf(refs: ContextRef[]): number {
+  return refs.filter((r) => ATTACHMENT_REF_KINDS.includes(r.kind)).length
+}
+
 function toPrompt(raw: any): QueuedPrompt {
+  const rawRefs = Array.isArray(raw.contextRefs) ? raw.contextRefs : []
   return {
     id: raw.id ?? '',
     text: raw.text ?? '',
     delivery: raw.delivery === 'steer' ? 'steer' : 'queue',
-    state: 'waiting',
     queuedAt: typeof raw.queuedAt === 'number' ? raw.queuedAt * 1000 : Date.now(),
+    contextRefs: rawRefs
+      .filter((r: any) => r && typeof r.kind === 'string' && typeof r.ref === 'string')
+      .map((r: any) => ({
+        kind: r.kind,
+        ref: r.ref,
+        label: typeof r.label === 'string' ? r.label : r.ref,
+      })),
     fallbackReason: typeof raw.fallbackReason === 'string' ? raw.fallbackReason : '',
   }
 }
@@ -71,33 +126,43 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   items: [],
   paused: false,
   pauseReason: null,
-  editingId: null,
+  snapshotRev: 0,
 
   applySnapshot: (payload) => {
-    const editingId = get().editingId
     set({
-      items: (payload.items || []).map((raw: any) => {
-        const p = toPrompt(raw)
-        // Preserve local "editing" state if the user is mid-edit
-        if (p.id === editingId) p.state = 'editing'
-        return p
-      }),
+      items: (payload.items || []).map((raw: any) => toPrompt(raw)),
       paused: !!payload.paused,
       pauseReason: (payload.pauseReason as PauseReason) ?? null,
+      snapshotRev: get().snapshotRev + 1,
     })
   },
 
-  beginEdit: (id) =>
-    set((s) => ({
-      editingId: id,
-      items: s.items.map((i) => (i.id === id ? { ...i, state: 'editing' as const } : i)),
-    })),
-
-  endEdit: () =>
-    set((s) => ({
-      editingId: null,
-      items: s.items.map((i) => (i.state === 'editing' ? { ...i, state: 'waiting' as const } : i)),
-    })),
-
   depth: () => get().items.length,
 }))
+
+// ── 折叠状态的记忆 ──────────────────────────────────────────────────────────
+// 这只是偏好、不是队列事实，所以不进 items/paused 那一套：它跟着会话走，换会话
+// 就该换一份。写不进去（隐私模式等）时静默降级为默认展开。
+
+/** 折叠状态的记忆位置，按会话分开。 */
+export function queueExpandedKey(sessionId: string): string {
+  return `ovolve:queue-expanded:${sessionId || 'default'}`
+}
+
+export function readQueueExpanded(sessionId: string): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true
+    return localStorage.getItem(queueExpandedKey(sessionId)) !== '0'
+  } catch {
+    return true
+  }
+}
+
+export function writeQueueExpanded(sessionId: string, expanded: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(queueExpandedKey(sessionId), expanded ? '1' : '0')
+  } catch {
+    // 折叠只是偏好，不值得因此打断操作。
+  }
+}

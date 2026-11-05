@@ -669,9 +669,20 @@ export class MessageQueue {
         if (arguments.length > 4) {
             throw pyTooManyRange("MessageQueue.ui_enqueue", 2, 5, arguments.length + 1);
         }
-        const urg = urgent === undefined ? false : urgent;
-        const req = requested === undefined ? "" : requested;
-        const rsn = reason === undefined ? "" : reason;
+        let urg: unknown = false;
+        let req: unknown = requested === undefined ? "" : requested;
+        let rsn: unknown = reason === undefined ? "" : reason;
+        let refs: unknown[] = [];
+        if (typeof urgent === "object" && urgent !== null) {
+            const o = urgent as Record<string, unknown>;
+            urg = Boolean(o["urgent"]);
+            req = o["requested"] ?? req;
+            rsn = o["reason"] ?? rsn;
+            if (Array.isArray(o["contextRefs"])) refs = o["contextRefs"];
+            else if (Array.isArray(o["context_refs"])) refs = o["context_refs"];
+        } else {
+            urg = urgent === undefined ? false : urgent;
+        }
         return await this._lock.enter((): Record<string, unknown> => {
             this._seq += 1;
             const admitted = pyTruth(urg) ? "steer" : "queue";
@@ -684,6 +695,10 @@ export class MessageQueue {
             item["requested"] = pyOr(req, admitted);
             // 空串 = 没什么要解释的，前端据此决定要不要显示那行小字。
             item["fallbackReason"] = pyOr(rsn, "");
+            if (refs.length > 0) {
+                item["context_refs"] = refs;
+                item["contextRefs"] = refs;
+            }
             if (pyTruth(urg)) {
                 this._items.unshift(item);
             } else {

@@ -2075,7 +2075,9 @@ export class WebSocketHandler {
       const item = await queue.ui_take_next();
       if (item === null || item === undefined) break;
       await this._broadcast_queue_state();
-      await this._run_turn(ws, sub(item as JsonLike, "text"), { source: "queue" });
+      const it = item as Record<string, unknown>;
+      const refs = Array.isArray(it["context_refs"]) ? it["context_refs"] : (Array.isArray(it["contextRefs"]) ? it["contextRefs"] : undefined);
+      await this._run_turn(ws, sub(item as JsonLike, "text"), { source: "queue", ...(refs ? { context_refs: refs } : {}) });
     }
   }
 
@@ -2137,9 +2139,15 @@ export class WebSocketHandler {
       /* 源 1570–1587：回合跑在后台 task 里（否则 interrupt/steer 会卡在缓冲区分不到帧）；
        * **按会话**一回合一只，第二只落进该会话的 UI 队列。 */
       if (this._turn_running(ws)) {
+        const refs = Array.isArray(payload?.contextRefs) ? payload.contextRefs : [];
         await q.ui_enqueue(
-          message_text, false, "send",
-          "当前回合还在进行，这条已排队，回合结束后自动发送。",
+          message_text,
+          {
+            urgent: false,
+            requested: "send",
+            reason: "当前回合还在进行，这条已排队，回合结束后自动发送。",
+            contextRefs: refs,
+          },
         );
         await this._broadcast_queue_state();
         return;
@@ -2381,11 +2389,14 @@ export class WebSocketHandler {
       await this._broadcast_queue_state();
 
     } else if (event_type === "queue_enqueue") {
-      /* 源 1834–1840：`text.strip()` **无 or 前导** ⇒ 非 str 直接 AttributeError（S2-B3 的现场之一）；
-       * 入队用的仍是**未 strip 的原值**。 */
+      /* 入队待发送消息。支持附件/@ 引用随行（即使没有正文也是合法的"你看这个"）。 */
       const text = gd(payload, "text", "");
-      if (py_truth(py_strip_method(text))) {
-        await q.ui_enqueue(text, py_bool(g(payload, "urgent")));
+      const refs = Array.isArray(payload?.contextRefs) ? payload.contextRefs : [];
+      if (py_truth(py_strip_method(text)) || refs.length > 0) {
+        await q.ui_enqueue(text, {
+          urgent: py_bool(g(payload, "urgent")),
+          contextRefs: refs,
+        });
         await this._broadcast_queue_state();
         /* S2-B8：这只 task 不登记句柄 ⇒ `interrupt` 的 `_live_turn_tasks_for` 看不见它。 */
         if (!this._turn_running(ws) && !q.is_paused) {

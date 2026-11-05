@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { useTranslation } from 'react-i18next'
 import { useAgentStore, isCotContentLeak, type AgentState } from '@store/agentStore'
-import type { ContextRef } from '@store/composerContextStore'
-import { useQueueStore } from '@store/queueStore'
+import { useComposerContextStore, type ContextRef, type MentionKind } from '@store/composerContextStore'
+import { useQueueStore, QUEUE_STEER_OPTIONS } from '@store/queueStore'
 import { useCheckpointStore } from '@store/checkpointStore'
 import { useGitStore } from '@store/gitStore'
 import { useSessionListStore } from '@store/sessionListStore'
@@ -79,7 +79,7 @@ export default function ChatPage({
     imageGenerating, reasoning, toolCalls, toolPreviews, subagents, currentPhase,
     turnStartedAt,
     connect, disconnect, sendMessage, stop, resumeTurn, rollbackToOrdinal,
-    forkSession, pendingForkText, consumeForkText, send, editMessage, pendingPlan,
+    forkSession, pendingForkText, consumeForkText, send, editMessage, pendingPlan, steer,
   } = useAgentStore(useShallow((s: AgentState) => ({
     messages: s.messages, connected: s.connected, isWorking: s.isWorking,
     turnStatus: s.turnStatus, sessionId: s.sessionId, streamingMessageId: s.streamingMessageId,
@@ -92,6 +92,7 @@ export default function ChatPage({
     pendingForkText: s.pendingForkText, consumeForkText: s.consumeForkText, send: s.send,
     editMessage: s.editMessage,
     pendingPlan: s.pendingPlan,
+    steer: s.steer,
   })))
   const queueItems = useQueueStore(s => s.items)
   const queuePaused = useQueueStore(s => s.paused)
@@ -265,14 +266,7 @@ export default function ChatPage({
     // this"), so emptiness is only a reason to bail when there are no refs either.
     if (!content.trim() && contextRefs.length === 0) return
     if (isWorking || queueItems.length > 0 || queuePaused) {
-      // The queue carries text only — a queued prompt is replayed later with no
-      // per-turn context. Serialize the refs back into the text so they degrade
-      // to path hints instead of disappearing between enqueue and replay.
-      const hints = contextRefs.map((r) => `@${r.kind}:${r.ref}`)
-      const text = hints.length
-        ? `${content}\n\n<context>\n${hints.join('\n')}\n</context>`
-        : content
-      send('queue_enqueue', { text, urgent: steer })
+      send('queue_enqueue', { text: content, urgent: steer, contextRefs })
       return
     }
     await sendMessage(content, contextRefs)
@@ -347,6 +341,36 @@ export default function ChatPage({
 
   // Allows the slash panel to inject text (e.g. `$skillName`) into the composer.
   const handleSlashInsert = (text: string) => setDraft((d) => d + text)
+
+  const handleWithdrawQueued = (id: string, text: string, refs: ContextRef[] = []) => {
+    send('queue_remove', { id })
+    setDraft((current) => (current.trim() ? `${text}\n\n${current}` : text))
+    if (refs.length === 0) return
+    const ctx = useComposerContextStore.getState()
+    for (const r of refs) {
+      if (r.kind === 'image') {
+        const isData = r.ref.startsWith('data:')
+        const mime = isData
+          ? (r.ref.slice(5, r.ref.indexOf(';')) || 'image/png')
+          : `image/${(r.ref.split('.').pop() || 'png').replace(/^jpg$/, 'jpeg')}`
+        ctx.addAttachment({
+          id: crypto.randomUUID(),
+          fileName: r.label || r.ref.split(/[\\/]/).pop() || 'image',
+          mime,
+          bytes: 0,
+          state: 'ready',
+          ...(isData ? { previewUri: r.ref } : { path: r.ref }),
+        })
+      } else if (r.kind === 'file' || r.kind === 'dir' || r.kind === 'git_diff') {
+        ctx.addMention({
+          id: crypto.randomUUID(),
+          kind: r.kind as MentionKind,
+          label: r.label || r.ref,
+          ref: r.ref,
+        })
+      }
+    }
+  }
 
   /**
    * Edit a sent prompt: pull its text back into the composer and drop it (plus
@@ -830,10 +854,21 @@ export default function ChatPage({
           // 320ms easeOutExpo lands predictably and everything can share it.
           transition={{ layout: { duration: 0.32, ease: [0.16, 1, 0.3, 1] } }}
           className="px-6 pb-4 pt-2 shrink-0 bg-transparent"
+          onKeyDownCapture={(e) => {
+            if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return
+            if (draft.trim() || !isWorking) return
+            const head = queueItems[0]
+            if (!head) return
+            e.preventDefault()
+            e.stopPropagation()
+            if (steer(head.text, QUEUE_STEER_OPTIONS)) {
+              send('queue_remove', { id: head.id })
+            }
+          }}
         >
           <motion.div layout className="max-w-3xl mx-auto">
             <GitChangeSummary compact />
-            <QueuePanel />
+            <QueuePanel onWithdraw={handleWithdrawQueued} />
             <div
               className={cn(
                 'transition-colors duration-200',
