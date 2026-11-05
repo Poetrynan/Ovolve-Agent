@@ -77,6 +77,7 @@ export default function ChatPage({
   const {
     messages, connected, isWorking, turnStatus, sessionId, streamingMessageId,
     imageGenerating, reasoning, toolCalls, toolPreviews, subagents, currentPhase,
+    turnStartedAt,
     connect, disconnect, sendMessage, stop, resumeTurn, rollbackToOrdinal,
     forkSession, pendingForkText, consumeForkText, send, editMessage, pendingPlan,
   } = useAgentStore(useShallow((s: AgentState) => ({
@@ -85,6 +86,7 @@ export default function ChatPage({
     imageGenerating: s.imageGenerating, reasoning: s.reasoning, toolCalls: s.toolCalls,
     toolPreviews: s.toolPreviews,
     subagents: s.subagents, currentPhase: s.currentPhase,
+    turnStartedAt: s.turnStartedAt,
     connect: s.connect, disconnect: s.disconnect, sendMessage: s.sendMessage, stop: s.stop,
     resumeTurn: s.resumeTurn, rollbackToOrdinal: s.rollbackToOrdinal, forkSession: s.forkSession,
     pendingForkText: s.pendingForkText, consumeForkText: s.consumeForkText, send: s.send,
@@ -445,6 +447,7 @@ export default function ChatPage({
         working={isWorking}
         phase={currentPhase}
         withAvatar={false}
+        startedAt={turnStartedAt ?? undefined}
       />
     </div>
   ) : null

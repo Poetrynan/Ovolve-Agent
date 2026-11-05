@@ -28,6 +28,7 @@ import {
   Zap,
   FileText,
   Wrench,
+  Brain,
 } from 'lucide-react'
 import { OvolveLoader } from '@/components/ui/OvolveLoader'
 import { OfficialFileIcon } from '@/components/ui/OfficialFileIcon'
@@ -36,6 +37,15 @@ import { cn } from '@lib/utils'
 import { useAgentStore } from '@/store/agentStore'
 import { AskUserPanel } from '@/components/ui/chat/AskUserPanel'
 import type { ReasoningBlock, SubagentInfo, ToolCall, ToolCallPreview } from '@apptypes/index'
+import {
+  extractFilename,
+  toEpochMs,
+  getToolActionLabel,
+  resolveToolDetail,
+  lastReasoningLine,
+  reasoningSeconds,
+  formatWorkingDuration,
+} from '@lib/toolTrace'
 import { CodeDiffView } from './CodeDiffView'
 import { ReflexionCard } from './ReflexionCard'
 import { BorderBeam } from '@/components/ui/BorderBeam'
@@ -48,6 +58,7 @@ interface ActivityFeedProps {
   working?: boolean
   phase?: { phase: string; step?: number; tool?: string } | null
   className?: string
+  startedAt?: number
 }
 
 function fmtDuration(ms: number): string {
@@ -213,12 +224,6 @@ function SmartLogBox({ content, isWrapped }: { content: string; isWrapped: boole
   )
 }
 
-function extractFilename(pathStr: string): string {
-  if (!pathStr) return ''
-  const clean = pathStr.replace(/\\/g, '/')
-  const parts = clean.split('/')
-  return parts[parts.length - 1] || clean
-}
 
 function getFileIcon(filename: string): string {
   return ''
@@ -477,17 +482,6 @@ export function ToolIcon({ toolName, className }: { toolName?: string; className
   return <Wrench className={cn('h-3.5 w-3.5 text-muted-foreground/80 shrink-0', className)} />
 }
 
-function toEpochMs(val: unknown): number | null {
-  if (typeof val === 'string') {
-    const num = Number(val)
-    if (!isNaN(num) && num > 0) return num < 100_000_000_000 ? num * 1000 : num
-    const parsed = Date.parse(val)
-    if (!isNaN(parsed) && parsed > 0) return parsed
-    return null
-  }
-  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return null
-  return val < 100_000_000_000 ? val * 1000 : val
-}
 
 function getReasoningDurationMs(r: ReasoningBlock): number {
   const start = toEpochMs(r.startedAt) ?? toEpochMs(r.timestamp)
@@ -699,6 +693,26 @@ function FeedApprovalBar({ toolCall }: { toolCall: ToolCall }) {
   )
 }
 
+function WorkingTimer({ startedAt }: { startedAt?: number }) {
+  const { t } = useTranslation()
+  const [elapsed, setElapsed] = useState(() =>
+    startedAt != null ? Math.max(0, Date.now() - startedAt) : 0,
+  )
+  useEffect(() => {
+    if (startedAt == null) return
+    setElapsed(Math.max(0, Date.now() - startedAt))
+    const timer = setInterval(() => setElapsed(Math.max(0, Date.now() - startedAt)), 100)
+    return () => clearInterval(timer)
+  }, [startedAt])
+
+  if (startedAt == null) return null
+  return (
+    <span className="font-mono text-xs tabular-nums text-muted-foreground/70" aria-hidden="true">
+      {formatWorkingDuration(elapsed, t)}
+    </span>
+  )
+}
+
 export function ActivityFeed({
   reasoning = [],
   toolCalls = [],
@@ -706,17 +720,19 @@ export function ActivityFeed({
   working = false,
   phase = null,
   className,
+  startedAt,
 }: ActivityFeedProps) {
   const { t } = useTranslation()
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({})
 
-  // Automatic expansion rule: Live/running items, items needing confirmation/input, failed items, or reasoning blocks default to expanded.
+  // Automatic expansion rule: Live/running items, items needing confirmation/input, or failed items default to expanded.
+  // Settled reasoning blocks fold into a concise 1-line summary to avoid burying the response.
   const isItemExpanded = (id: string, isLive: boolean, status?: string, type?: string) => {
     if (id in expandedItems) {
       return expandedItems[id]
     }
     if (status === 'needs_confirmation' || status === 'needs_input' || status === 'failed') return true
-    if (type === 'reasoning') return true
+    if (type === 'reasoning') return isLive
     return isLive
   }
 
@@ -745,6 +761,22 @@ export function ActivityFeed({
   const toggleWrap = (id: string) => {
     setWrappedIds((prev) => ({ ...prev, [id]: !prev[id] }))
   }
+
+  const storeTurnStartedAt = useAgentStore((s) => s.turnStartedAt)
+  const firstEventAt = useMemo(() => {
+    let earliest = Infinity
+    for (const r of reasoning) {
+      const t = r.startedAt ?? r.timestamp
+      if (t && t < earliest) earliest = t
+    }
+    for (const c of toolCalls) {
+      const t = toEpochMs(c.timestamp)
+      if (t && t < earliest) earliest = t
+    }
+    return earliest === Infinity ? undefined : earliest
+  }, [reasoning, toolCalls])
+
+  const effectiveStartedAt = startedAt ?? (storeTurnStartedAt ?? firstEventAt)
 
   // Group raw actions into IDE chronological semantic items
   const { items } = useMemo(() => {
@@ -889,16 +921,16 @@ export function ActivityFeed({
     if (!working) return null
     // 批量委派 often starts before any reasoning/tool frame lands: the chips
     // ARE the first visible sign of activity, so they render in this branch too
-    // instead of a bare "Thinking…" hiding a fan-out already in flight.
     const hasSubs = useAgentStore.getState().subagents.length > 0
     return (
-      <div className={cn('w-full my-2.5 text-left space-y-1', className)}>
+      <div className={cn('w-full my-2 text-left space-y-1', className)}>
         {hasSubs && <SubagentChips />}
-        <div className="flex items-center gap-3 text-sm text-foreground/90 select-none">
-          <div className="flex items-center justify-center shrink-0">
-            <OvolveLoader size={30} />
-          </div>
-          <span className="font-medium tracking-tight">{t('common.thinking', '正在思考…')}</span>
+        <div className="flex items-center gap-2.5 pt-1 px-0.5 select-none">
+          <OvolveLoader size={16} />
+          <span className="text-xs font-medium text-foreground/80">
+            {t('activityFeed.working', '工作中')}
+          </span>
+          <WorkingTimer startedAt={effectiveStartedAt} />
         </div>
       </div>
     )
@@ -1469,7 +1501,7 @@ function ReasoningStreamBox({ text, isLive }: { text: string; isLive: boolean })
     <div
       ref={containerRef}
       onScroll={handleScroll}
-      className="max-h-72 overflow-y-auto overscroll-contain py-1 text-xs text-muted-foreground/90 leading-relaxed font-sans pr-2 selection:bg-primary/20 select-text [scrollbar-gutter:stable]"
+      className="max-h-64 overflow-y-auto overscroll-contain p-2 text-xs text-muted-foreground/90 leading-relaxed font-sans selection:bg-primary/20 select-text [scrollbar-gutter:stable]"
       style={{ overscrollBehavior: 'contain' }}
     >
       <p className="whitespace-pre-wrap select-text">{text}</p>
@@ -1478,40 +1510,49 @@ function ReasoningStreamBox({ text, isLive }: { text: string; isLive: boolean })
 }
 
         if (item.type === 'reasoning') {
-          const isLive = working && (item.data.streaming || idx === items.length - 1)
+          const isLive = Boolean(working && (item.data.streaming || idx === items.length - 1))
           const isExp = isItemExpanded(item.id, isLive, undefined, 'reasoning')
           const cleanText = item.data.text ? item.data.text.trimStart() : ''
           const hasContent = Boolean(cleanText)
           const isExpanded = isExp && hasContent
+          const lastLine = !isExpanded ? lastReasoningLine(cleanText) : ''
+
+          const secs = reasoningSeconds(item.data.startedAt, item.data.endedAt, isLive)
+          const reasoningLabel = isLive
+            ? t('activityFeed.thinkingNowLive', '正在思考')
+            : secs != null
+              ? t('activityFeed.thoughtDuration', '思考 · 持续了 {{n}} 秒', { n: secs })
+              : t('activityFeed.thoughtFewSeconds', '思考 · 持续了几秒')
 
           return (
             <div key={item.id} className="py-1">
               <button
                 type="button"
                 onClick={() => toggleItem(item.id, isLive, undefined, 'reasoning')}
-                className="inline-flex items-center gap-1.5 h-6 px-1.5 -ml-1 rounded-md text-xs text-muted-foreground/80 hover:text-foreground hover:bg-muted/40 font-medium select-none transition-colors"
+                className="group flex min-h-6 w-full cursor-pointer select-none items-center gap-2 rounded-md px-1.5 -ml-1 py-1 text-left text-xs text-muted-foreground/80 outline-none transition-colors duration-150 hover:text-foreground hover:bg-muted/40 focus-visible:text-foreground"
               >
-                <ChevronRight
+                {/* A thought reads as a thought: brain glyph, theme colored when streaming, low-contrast gray when settled */}
+                <Brain
                   className={cn(
-                    'h-3.5 w-3.5 text-muted-foreground/70 transition-transform duration-200 shrink-0',
-                    isExp && 'rotate-90',
+                    'size-4 shrink-0 transition-colors',
+                    isLive ? 'text-primary animate-pulse' : 'text-muted-foreground/60 group-hover:text-foreground',
                   )}
                 />
-                <span>{isLive ? t('common.thinking', '正在思考…') : t('common.thoughtFor', '已思考')}</span>
-
-                <LiveTimerBadge
-                  startedAt={item.data.startedAt || item.data.timestamp}
-                  isLive={isLive}
-                  fallbackDuration={item.durationStr}
-                />
-                <span
-                  className={cn(
-                    'inline-flex items-center transition-[max-width,opacity] duration-200 overflow-hidden shrink-0',
-                    isLive ? 'max-w-[16px] opacity-100 ml-0.5' : 'max-w-0 opacity-0 ml-0'
-                  )}
-                >
-                  <Loader2 className="h-3 w-3 animate-spin text-primary shrink-0" />
+                <span className="shrink-0 font-medium text-foreground/85">
+                  {reasoningLabel}
                 </span>
+
+                {lastLine && (
+                  <span className="truncate max-w-[420px] text-[11px] text-muted-foreground/60 font-normal">
+                    · {lastLine}
+                  </span>
+                )}
+
+                {isLive && (
+                  <span className="inline-flex items-center ml-0.5 shrink-0">
+                    <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                  </span>
+                )}
               </button>
 
               <div
@@ -1542,7 +1583,10 @@ function ReasoningStreamBox({ text, isLive }: { text: string; isLive: boolean })
           const isCopied = copiedIds[item.id]
           const isWrapped = wrappedIds[item.id] ?? true
 
-          let summary = args?.toolSummary || args?.Role || args?.Prompt || toolName
+          const actionLabel = getToolActionLabel(toolName, t)
+          const detail = resolveToolDetail(item.call)
+
+          let summary = args?.toolSummary || args?.Role || args?.Prompt
           if (toolName === 'computer_click') {
             summary = `Click (${args.x}, ${args.y}) [${args.button || 'left'}]`
           } else if (toolName === 'computer_type') {
@@ -1571,6 +1615,8 @@ function ReasoningStreamBox({ text, isLive }: { text: string; isLive: boolean })
             summary = `Web Fill ${args.selector ? `"${args.selector}"` : 'input'}: "${args.value ? (args.value.length > 20 ? args.value.slice(0, 20) + '…' : args.value) : ''}"`
           } else if (toolName === 'evaluate') {
             summary = `Evaluate JS (${args.code ? (args.code.length > 25 ? args.code.slice(0, 25) + '…' : args.code) : 'code'})`
+          } else if (!summary) {
+            summary = detail.text ? `${actionLabel} ${detail.text}` : actionLabel
           }
 
           // Check if result contains screenshot data_uri
@@ -1782,6 +1828,17 @@ function ReasoningStreamBox({ text, isLive }: { text: string; isLive: boolean })
             <Loader2 className="h-3 w-3 animate-spin text-primary shrink-0" />
           </div>
         ))}
+
+      {/* ── Working row: stable label plus running 0.1s clock ── */}
+      {working && (
+        <div className="flex items-center gap-2.5 pt-1.5 px-0.5 select-none">
+          <OvolveLoader size={16} />
+          <span className="text-xs font-medium text-foreground/80">
+            {t('activityFeed.working', '工作中')}
+          </span>
+          <WorkingTimer startedAt={effectiveStartedAt} />
+        </div>
+      )}
 
     </div>
   )
