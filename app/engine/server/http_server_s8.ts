@@ -1,3 +1,4 @@
+import { ref_name_ok } from "../git_exec.js";
 /**
  * http_server_s8.ts — 单元 218 `app/backend/server/http_server.py`（8819 源行）的 **段 S8**。
  * 分段方案 `tmp/w218_SEGMENTS.md` · 契约表 `tmp/w218_SURFACE.md`（本段 = 其 §S8 的 11 行）·
@@ -852,7 +853,7 @@ export async function handle_git_checkout(request: RequestLike): Promise<Respons
     body = {};
   }
   const branch = py_strip(py_str(py_dict_get(body, "branch", "")));
-  if (!branch || !/^[\w./_-]+$/.test(branch)) {
+  if (!branch || !ref_name_ok(branch)) {
     return json_response({ error: "Invalid branch name" }, 400);
   }
 
@@ -899,7 +900,7 @@ export async function handle_git_create_branch(request: RequestLike): Promise<Re
   }
   const name = py_strip(py_str(py_dict_get(body, "name", py_dict_get(body, "branch", ""))));
   const do_checkout = py_dict_get(body, "checkout", true);
-  if (!name || !/^[\w./_-]+$/.test(name) || name.startsWith(".") || name.endsWith(".lock")) {
+  if (!name || !ref_name_ok(name)) {
     return json_response({ error: "无效的分支名" }, 400);
   }
 
@@ -920,7 +921,7 @@ export async function handle_git_create_branch(request: RequestLike): Promise<Re
       return json_response({ error: errMsg.slice(0, 400) }, 400);
     }
     if (py_truth(do_checkout)) {
-      const co = await _git_proc_async(repo, ["checkout", name], 30);
+      const co = await _git_proc_async(repo, ["checkout", name, "--"], 30);
       if (!co || co.returncode !== 0) {
         const errMsg = (co && (co.stderr || co.stdout)) || "checkout failed";
         return json_response({ error: errMsg.slice(0, 400) }, 400);

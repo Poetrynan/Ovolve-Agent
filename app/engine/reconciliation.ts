@@ -1,3 +1,4 @@
+import { git_argv_sync } from "./git_exec.js";
 /**
  * reconciliation.ts — 任务完成态 5D 自动收口与文档对齐中间件 (Phase 59 内化模块)。
  *
@@ -64,7 +65,7 @@ export class PostTurnReconciliationEngine {
     const added: string[] = [];
     try {
       // 运行 git status --porcelain
-      const res = spawnSync("git", ["status", "--porcelain"], {
+      const res = spawnSync("git", git_argv_sync(workspace, ["status", "--porcelain"]), {
         cwd: workspace,
         encoding: "utf-8",
         timeout: 5000,

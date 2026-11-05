@@ -1,3 +1,4 @@
+import { git_argv_sync } from "./git_exec.js";
 /**
  * session_worktree.ts — one git worktree and one branch per conversation.
  *
@@ -42,7 +43,7 @@ const BRANCH_PREFIX = "ovolve/";
  */
 export function git(cwd: string, args: string[], timeout_s = 60): GitResult {
   try {
-    const r = spawnSync("git", args, {
+    const r = spawnSync("git", git_argv_sync(cwd, args), {
       cwd,
       encoding: "utf-8",
       timeout: Math.max(1, timeout_s) * 1000,

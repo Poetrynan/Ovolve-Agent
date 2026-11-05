@@ -934,6 +934,7 @@ export async function wireDefaultSeams(sessionHost?: any): Promise<void> {
     const storage = await import("../storage.js");
     const sessionHostModule = await import("../session_host.js");
     const { git: runGitSync } = await import("../session_worktree.js");
+    const { git_argv } = await import("../git_exec.js");
     const { execFile } = await import("node:child_process");
 
     const { register_s9_seam } = await import("./http_server_s9.js");

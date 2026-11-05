@@ -1,3 +1,4 @@
+import { git_argv_sync } from "./git_exec.js";
 /**
  * git_trust.ts — Git repository trust checking + Conventional Commits generation.
  *
@@ -108,7 +109,7 @@ export class GitTrustChecker {
     private _calculate_repo_hash(repo_path: string): string {
         const fs = nodeFs;
         try {
-            const head_hash = execFileSync("git", ["rev-parse", "HEAD"], {
+            const head_hash = execFileSync("git", git_argv_sync(repo_path, ["rev-parse", "HEAD"]), {
                 cwd: repo_path,
                 encoding: "utf-8",
                 timeout: 5000,
@@ -183,7 +184,7 @@ export class CommitMessageGenerator {
 
     private _git(repo_path: string, args: string[]): Result<string> {
         try {
-            const stdout = execFileSync("git", ["-c", "core.quotePath=false", ...args], {
+            const stdout = execFileSync("git", git_argv_sync(repo_path, args), {
                 cwd: repo_path,
                 encoding: "utf-8",
                 timeout: 15000,
