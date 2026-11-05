@@ -806,6 +806,30 @@ export async function handle_git_restore(request: RequestLike): Promise<Response
 }
 
 // ── Handler 128: handle_git_checkout (7338–7372) ────────────────────────────
+/**
+ * Which files are blocking a switch, and why, or null when git failed for
+ * some other reason.
+ */
+function _checkout_refusal(
+  errText: string,
+): { code: string; files: string[] } | null {
+  const tracked = /Your local changes to the following files would be overwritten by (checkout|merge):/i
+    .exec(errText);
+  const untracked = /The following untracked working tree files would be overwritten by checkout:/i
+    .exec(errText);
+  const marker = tracked ?? untracked;
+  if (!marker) return null;
+  const lines = errText.slice(marker.index + marker[0].length).split(/\r?\n/);
+  if (lines.length && lines[0] === "") lines.shift();
+  const files: string[] = [];
+  for (const line of lines) {
+    const f = line.startsWith("\t") || line.startsWith("  ") ? line.trim() : "";
+    if (!f) break;
+    files.push(f);
+  }
+  return { code: tracked ? "local-changes" : "untracked-overwrite", files };
+}
+
 export async function handle_git_checkout(request: RequestLike): Promise<ResponseLike> {
   const [repo, router, err] = await _resolve_git_repo(request);
   if (err !== null) {
@@ -832,18 +856,17 @@ export async function handle_git_checkout(request: RequestLike): Promise<Respons
     return json_response({ error: "Invalid branch name" }, 400);
   }
 
-  const dirty = await _git_out(repo, ["status", "--porcelain"]);
-  if (dirty) {
-    return json_response(
-      { error: "工作区有未提交改动，请先提交或撤销后再切换分支" },
-      409
-    );
-  }
-
   try {
-    const proc = await _git_proc_async(repo, ["checkout", branch], 30);
+    const proc = await _git_proc_async(repo, ["checkout", branch, "--"], 30);
     if (!proc || proc.returncode !== 0) {
       const errMsg = (proc && (proc.stderr || proc.stdout)) || "checkout failed";
+      const blocked = _checkout_refusal(errMsg);
+      if (blocked) {
+        return json_response(
+          { error: "这些文件的改动会被目标分支覆盖，请先提交或撤销它们", ...blocked },
+          409
+        );
+      }
       return json_response({ error: errMsg.slice(0, 400) }, 400);
     }
   } catch (e: any) {

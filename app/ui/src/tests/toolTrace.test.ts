@@ -30,6 +30,7 @@ describe('toolTrace', () => {
       const call: ToolCall = {
         id: '1',
         toolName: 'read_file',
+        args: {},
         status: 'running',
         timestamp: Date.now(),
       }
@@ -41,6 +42,7 @@ describe('toolTrace', () => {
       const call: ToolCall = {
         id: '1',
         toolName: 'read_file',
+        args: {},
         status: 'completed',
         completedAt: Date.now(),
         timestamp: Date.now() - 1000,
@@ -54,6 +56,7 @@ describe('toolTrace', () => {
       const call: ToolCall = {
         id: '1',
         toolName: 'run_command',
+        args: {},
         status: 'completed',
         exitCode: 1,
         timestamp: Date.now(),
@@ -104,6 +107,7 @@ describe('toolTrace', () => {
         id: 'c1',
         toolName: 'read_file',
         args: { AbsolutePath: 'd:/src/components/chat/ActivityFeed.tsx' },
+        status: 'completed',
         timestamp: Date.now(),
       }
       expect(resolveToolDetail(call)).toEqual({
@@ -117,6 +121,7 @@ describe('toolTrace', () => {
         id: 'c2',
         toolName: 'run_command',
         args: { CommandLine: 'git status\ngit diff' },
+        status: 'completed',
         timestamp: Date.now(),
       }
       expect(resolveToolDetail(call)).toEqual({

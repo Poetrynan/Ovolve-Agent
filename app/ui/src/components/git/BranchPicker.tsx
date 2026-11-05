@@ -112,7 +112,7 @@ export function BranchPicker({ compact = false }: { compact?: boolean } = {}) {
           </div>
 
           <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground px-3 pt-2 pb-1">
-            分支
+            本地分支
           </DropdownMenuLabel>
 
           {err && (
@@ -152,8 +152,17 @@ export function BranchPicker({ compact = false }: { compact?: boolean } = {}) {
                 </DropdownMenuItem>
               )
             })}
-            {filtered.length === 0 && (
+            {filtered.length === 0 && branches.length > 0 && (
               <p className="px-3 py-3 text-[11px] text-muted-foreground">没有匹配的分支</p>
+            )}
+            {branches.length === 0 && (
+              <button
+                type="button"
+                onClick={() => void refresh()}
+                className="w-full px-3 py-2 text-left text-[11px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              >
+                读不到分支列表 · 点这里重试
+              </button>
             )}
           </div>
 
@@ -185,7 +194,7 @@ export function BranchPicker({ compact = false }: { compact?: boolean } = {}) {
             }}
           >
             <Plus className="h-3.5 w-3.5" />
-            创建并检出新分支…
+            新建分支…
           </DropdownMenuItem>
 
           <DropdownMenuItem

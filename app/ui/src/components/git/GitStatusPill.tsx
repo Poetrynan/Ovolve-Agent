@@ -138,43 +138,24 @@ export function GitStatusPill({ onOpenPanel, onOpenFiles, className }: Props) {
     className,
   )
 
+  // These two states already name themselves in the pill, so they carry no
+  // tooltip: a bubble restating the same four characters is just clutter, and
+  // it floated over the first message doing nothing for the user.
   if (!workspaceOpen) {
     return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            onClick={onOpenFiles}
-            className={base}
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            <span>未打开工作区</span>
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          <p>尚未打开项目文件夹 · 点击打开文件面板</p>
-        </TooltipContent>
-      </Tooltip>
+      <button type="button" onClick={onOpenFiles} className={base}>
+        <FolderOpen className="h-3.5 w-3.5" />
+        <span>未打开工作区</span>
+      </button>
     )
   }
 
   if (!isRepo) {
     return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            onClick={onOpenPanel}
-            className={base}
-          >
-            <GitBranch className="h-3.5 w-3.5" />
-            <span>非 Git 仓库</span>
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          <p>当前工作区不在 Git 仓库中 · 点击打开 Git 面板</p>
-        </TooltipContent>
-      </Tooltip>
+      <button type="button" onClick={onOpenPanel} className={base}>
+        <GitBranch className="h-3.5 w-3.5" />
+        <span>非 Git 仓库</span>
+      </button>
     )
   }
 
