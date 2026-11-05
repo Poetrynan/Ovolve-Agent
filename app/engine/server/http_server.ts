@@ -1073,8 +1073,17 @@ export async function run_server(
   appAgentModule.bind_tools_module(toolsModule as any);
   const toolWorkspace = String((router as any).workspace || wsRoot);
   get_file_agent(toolWorkspace);
-  // The desktop-capability tools need a native desktop engine; without one the
-  // agent refuses to construct, so leave that toolset out rather than fail boot.
+  // The desktop toolset needs a live desktop engine. Probe it once at boot so a
+  // machine without UI Automation drops that toolset instead of failing calls.
+  if (process.platform === "win32") {
+    try {
+      const desktop = await import("../native_desktop.js");
+      desktop.handshake();
+      appAgentModule.bind_native_desktop(desktop.native_desktop as any);
+    } catch (err) {
+      console.warn("[server] desktop control unavailable:", String(err));
+    }
+  }
   try {
     appAgentModule.get_app_agent(toolWorkspace);
   } catch (err) {
