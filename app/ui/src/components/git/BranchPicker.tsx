@@ -8,16 +8,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@components/ui/dropdown-menu'
-import { useGitStore } from '@store/gitStore'
+import { useGitStore, watchGit } from '@store/gitStore'
 import { CreateBranchDialog } from './CreateBranchDialog'
 import { GitGraphDialog } from './GitGraphDialog'
 import { CommitDialog } from './CommitDialog'
 import { cn } from '@lib/utils'
 
-export function BranchPicker() {
+export function BranchPicker({ compact = false }: { compact?: boolean } = {}) {
   const { status, branches, loading, refresh, checkout } = useGitStore()
   const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<{ text: string; files: string[] } | null>(null)
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   const [graphOpen, setGraphOpen] = useState(false)
@@ -25,8 +25,7 @@ export function BranchPicker() {
 
   useEffect(() => {
     void refresh()
-    const id = window.setInterval(() => refresh(), 12_000)
-    return () => window.clearInterval(id)
+    return watchGit()
   }, [refresh])
 
   // 这些是纯派生值，不是 hook，放在 early return 之前没问题。
@@ -58,7 +57,7 @@ export function BranchPicker() {
     try {
       await checkout(name)
     } catch (e: any) {
-      setErr(e?.message || '切换失败')
+      setErr({ text: e?.message || '切换失败', files: Array.isArray(e?.files) ? e.files : [] })
     } finally {
       setBusy(false)
     }
@@ -77,9 +76,10 @@ export function BranchPicker() {
           <button
             type="button"
             className={cn(
-              'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs',
+              'inline-flex items-center rounded-lg',
               'text-muted-foreground hover:text-foreground hover:bg-foreground/5',
               'transition-colors duration-150 ease-out press-feedback',
+              compact ? 'h-[18px] gap-1 px-1.5 text-[11px]' : 'h-8 gap-1.5 px-2.5 text-xs',
             )}
             aria-label="选择 Git 分支"
           >
@@ -116,7 +116,15 @@ export function BranchPicker() {
           </DropdownMenuLabel>
 
           {err && (
-            <p className="px-3 pb-1.5 text-[11px] text-destructive leading-snug">{err}</p>
+            <div className="px-3 pb-1.5 text-[11px] text-destructive leading-snug">
+              <p>{err.text}</p>
+              {err.files.length > 0 && (
+                <p className="mt-0.5 font-mono text-[10px] text-muted-foreground truncate">
+                  {err.files.slice(0, 4).join('、')}
+                  {err.files.length > 4 && ` 等 ${err.files.length} 个`}
+                </p>
+              )}
+            </div>
           )}
 
           <div className="max-h-52 overflow-y-auto px-1 pb-1">

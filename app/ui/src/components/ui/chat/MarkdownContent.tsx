@@ -70,7 +70,7 @@ const REHYPE_PLUGINS: MarkdownProps['rehypePlugins'] = [
   [rehypeKatex, { throwOnError: false, errorColor: 'hsl(var(--destructive))' }],
 ]
 
-const FILE_PATH_RE = /^([a-zA-Z]:[\\\/]|\/|\.\.?[\\\/]|~[\\\/])?[a-zA-Z0-9_\-\.\/\\]+\.(png|jpg|jpeg|gif|webp|svg|bmp|ico|py|ts|tsx|js|jsx|json|md|rs|go|css|html|log|txt|yaml|yml|toml|sh|bat|ps1|csv|sql|env|lock)$/i
+const FILE_PATH_RE = /^([a-zA-Z]:[\\\/]|\/|\.\.?[\\\/]|~[\\\/])?[a-zA-Z0-9_\-\.\/\\]+\.(png|jpg|jpeg|gif|webp|svg|bmp|ico|pdf|mp4|webm|mov|mkv|avi|m4v|mp3|wav|ogg|m4a|flac|py|ts|tsx|js|jsx|json|md|rs|go|css|html|log|txt|yaml|yml|toml|sh|bat|ps1|csv|sql|env|lock)$/i
 const IMAGE_EXT_RE = /\.(png|jpg|jpeg|gif|webp|svg|bmp|ico)$/i
 
 function isLikelyFilePath(text: string): boolean {
@@ -108,17 +108,17 @@ function InlineFileChip({ path, children }: { path: string; children: ReactNode 
       type="button"
       onClick={handleClick}
       className={cn(
-        'inline-flex items-center gap-1 font-mono text-[0.82rem] px-1.5 py-0.5 rounded-md transition-all cursor-pointer align-baseline my-0.5 select-text group',
+        'inline-flex items-center gap-1 font-mono text-[0.8125rem] px-1 py-0.5 rounded transition-colors cursor-pointer align-baseline select-text',
         isImage
-          ? 'bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30 shadow-2xs'
-          : 'bg-primary/5 hover:bg-primary/15 text-primary hover:underline border border-primary/25 shadow-2xs'
+          ? 'bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300'
+          : 'bg-primary/[0.06] hover:bg-primary/[0.14] text-primary hover:underline'
       )}
       title={`点击打开: ${path}`}
     >
       <span className="shrink-0 text-[11px] select-none flex items-center">
         {isImage ? <Image size={12} className="shrink-0 text-sky-500" /> : <FileText size={12} className="shrink-0 text-primary" />}
       </span>
-      <span className="truncate max-w-[320px] font-medium">{children}</span>
+      <span className="truncate max-w-[320px]">{children}</span>
     </button>
   )
 }
@@ -160,7 +160,7 @@ const MD_COMPONENTS: MarkdownProps['components'] = {
       return <InlineFileChip path={rawText}>{children}</InlineFileChip>
     }
     return (
-      <code className="bg-foreground/[0.07] dark:bg-white/[0.12] border border-foreground/15 dark:border-white/20 rounded-md px-1.5 py-0.5 text-[0.82rem] font-mono text-foreground font-medium shadow-2xs select-text">
+      <code className="bg-foreground/[0.07] dark:bg-white/[0.12] rounded px-1 py-0.5 text-[0.8125rem] font-mono text-foreground select-text">
         {children}
       </code>
     )
@@ -211,6 +211,7 @@ const MD_COMPONENTS: MarkdownProps['components'] = {
       const lineMatch = hash?.match(/L(\d+)/)
       const startLine = lineMatch ? parseInt(lineMatch[1], 10) : 1
 
+      const isImage = IMAGE_EXT_RE.test(pathOnly)
       return (
         <button
           type="button"
@@ -218,10 +219,13 @@ const MD_COMPONENTS: MarkdownProps['components'] = {
             e.preventDefault()
             await openReadOnlyFileViewer(pathOnly, filename, startLine, 'Linked')
           }}
-          className="inline-flex items-center gap-1 font-mono text-[0.82rem] px-1.5 py-0.5 rounded-md bg-muted/60 hover:bg-muted text-primary hover:underline transition-colors border border-border/40 cursor-pointer align-baseline my-0.5 select-text"
+          className="inline-flex items-center gap-1 font-mono text-[0.8125rem] px-1 py-0.5 rounded bg-primary/[0.06] hover:bg-primary/[0.14] text-primary hover:underline transition-colors cursor-pointer align-baseline select-text"
           title={`在编辑器中查看 ${pathOnly}`}
         >
-          <span>{children}</span>
+          <span className="shrink-0 text-[11px] select-none flex items-center">
+            {isImage ? <Image size={12} className="shrink-0 text-sky-500" /> : <FileText size={12} className="shrink-0 text-primary" />}
+          </span>
+          <span className="truncate max-w-[320px]">{children}</span>
         </button>
       )
     }

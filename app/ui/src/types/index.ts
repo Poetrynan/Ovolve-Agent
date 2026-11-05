@@ -243,6 +243,9 @@ export interface SubagentInfo {
   elapsedMs: number
   resultChars: number
   error: string
+  stage?: string
+  source?: string
+  background?: boolean
   /** F5 subprocess backend metadata (camelCase wire from backend). */
   execMode?: string
   pid?: number | null

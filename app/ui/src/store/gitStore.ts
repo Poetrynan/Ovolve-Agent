@@ -12,12 +12,19 @@ import {
 } from '@lib/gitApi'
 import { useAgentStore } from '@store/agentStore'
 
+/** Steady-state re-read interval shared by every git widget in the app. */
+const GIT_POLL_MS = 10_000
+
+let _inflight: Promise<void> | null = null
+let _watchers = 0
+let _timer: number | null = null
+
 interface GitState {
   status: GitStatus | null
   branches: string[]
   loading: boolean
   error: string | null
-  refresh: () => Promise<void>
+  refresh: (opts?: { background?: boolean }) => Promise<void>
   restore: (paths?: string[]) => Promise<void>
   checkout: (branch: string) => Promise<void>
   createAndCheckout: (name: string) => Promise<void>
@@ -32,21 +39,31 @@ export const useGitStore = create<GitState>((set, get) => ({
   loading: false,
   error: null,
 
-  refresh: async () => {
-    set({ loading: true, error: null })
-    try {
-      const [status, branchInfo] = await Promise.all([
-        fetchGitStatus(),
-        fetchGitBranches().catch(() => ({ current: '', branches: [] as string[] })),
-      ])
-      set({
-        status,
-        branches: branchInfo.branches,
-        loading: false,
-      })
-    } catch (e: any) {
-      set({ loading: false, error: e?.message || '无法读取 Git 状态' })
+  refresh: (opts) => {
+    const background = Boolean(opts?.background)
+    if (_inflight) {
+      return background ? _inflight : _inflight.then(() => get().refresh())
     }
+    if (!background) set({ loading: true, error: null })
+    _inflight = (async () => {
+      try {
+        const [status, branchInfo] = await Promise.all([
+          fetchGitStatus(),
+          fetchGitBranches().catch(() => ({ current: '', branches: [] as string[] })),
+        ])
+        set({
+          status,
+          branches: branchInfo.branches,
+          loading: false,
+          error: null,
+        })
+      } catch (e: any) {
+        set({ loading: false, error: e?.message || '无法读取 Git 状态' })
+      } finally {
+        _inflight = null
+      }
+    })()
+    return _inflight
   },
 
   restore: async (paths) => {
@@ -101,3 +118,32 @@ useAgentStore.subscribe((state) => {
     void useGitStore.getState().refresh()
   }
 })
+
+// ── one clock for every git widget ──────────────────────────────────────
+function _tick() {
+  if (typeof document !== 'undefined' && document.hidden) return
+  void useGitStore.getState().refresh({ background: true })
+}
+
+function _onVisible() {
+  if (typeof document === 'undefined' || !document.hidden) _tick()
+}
+
+/** Join the git clock; call the returned function to leave. */
+export function watchGit(): () => void {
+  _watchers += 1
+  if (_watchers === 1 && typeof window !== 'undefined') {
+    _timer = window.setInterval(_tick, GIT_POLL_MS)
+    window.addEventListener('focus', _tick)
+    document.addEventListener('visibilitychange', _onVisible)
+  }
+  return () => {
+    _watchers = Math.max(0, _watchers - 1)
+    if (_watchers === 0 && _timer !== null) {
+      window.clearInterval(_timer)
+      window.removeEventListener('focus', _tick)
+      document.removeEventListener('visibilitychange', _onVisible)
+      _timer = null
+    }
+  }
+}

@@ -58,6 +58,19 @@ export async function restoreGitChanges(paths?: string[]): Promise<void> {
   }
 }
 
+/** Why a switch was refused, with the files that caused it — the picker can
+ *  only offer "commit these" or "drop these" if it knows which. */
+export class CheckoutRefusal extends Error {
+  constructor(
+    message: string,
+    readonly code = '',
+    readonly files: string[] = [],
+  ) {
+    super(message)
+    this.name = 'CheckoutRefusal'
+  }
+}
+
 export async function checkoutBranch(branch: string): Promise<void> {
   const sid = useAgentStore.getState().sessionId
   const res = await apiFetch(`${API_BASE}/api/git/checkout`, {
@@ -67,6 +80,13 @@ export async function checkoutBranch(branch: string): Promise<void> {
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
+    if (Array.isArray(err?.files)) {
+      throw new CheckoutRefusal(
+        err.error || `checkout failed (${res.status})`,
+        String(err.code ?? ''),
+        err.files.map(String),
+      )
+    }
     throw new Error(err.error || `checkout failed (${res.status})`)
   }
 }
