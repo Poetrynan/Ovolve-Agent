@@ -6,14 +6,17 @@
 // changed are not part of that narrative: they are the outcome, and the reader
 // wants them after reading the answer. Keeping the summary in the feed also
 // buried it above the reply text on settled turns.
-import { useMemo } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ChevronRight, Undo2 } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@lib/utils'
 import { fetchGitDiff } from '@lib/gitApi'
+import { API_BASE, apiFetch } from '@lib/api'
 import { useSidePanelStore } from '@store/sidePanelStore'
 import { OfficialFileIcon } from '@components/ui/OfficialFileIcon'
 import { changedFilesForTurn, type ChangedFile } from '@lib/turnChanges'
 import type { ToolCall } from '@apptypes/index'
+import { TurnRewindDialog } from './TurnRewindDialog'
 
 const ACTION_LABEL: Record<ChangedFile['action'], string> = {
   created: '新建',
@@ -25,12 +28,36 @@ const ACTION_LABEL: Record<ChangedFile['action'], string> = {
 
 interface TurnFileChangesProps {
   toolCalls: ToolCall[]
+  sessionId?: string
+  turnOrdinal?: number
   className?: string
 }
 
-export function TurnFileChanges({ toolCalls, className }: TurnFileChangesProps) {
+export function TurnFileChanges({ toolCalls, sessionId, turnOrdinal, className }: TurnFileChangesProps) {
+  const { t } = useTranslation()
+  const [rewound, setRewound] = useState(false)
+  const [rewindNonce, setRewindNonce] = useState(0)
+  const [rewindOpen, setRewindOpen] = useState(false)
+
   const changes = useMemo(() => changedFilesForTurn(toolCalls), [toolCalls])
   const files = changes.files
+
+  useEffect(() => {
+    if (!sessionId || turnOrdinal == null || files.length === 0) return
+    let alive = true
+    apiFetch(
+      `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/turn-rewind/state?ordinal=${turnOrdinal}`,
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: any) => {
+        if (alive) setRewound(Boolean(d?.rewoundAt))
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [sessionId, turnOrdinal, files.length, rewindNonce])
+
   if (files.length === 0) return null
 
   const openFile = async (file: ChangedFile) => {
@@ -91,10 +118,37 @@ export function TurnFileChanges({ toolCalls, className }: TurnFileChangesProps) 
             </span>
           )}
         </div>
-        <span className="flex items-center gap-1 text-muted-foreground/70 group-hover:text-primary transition-colors text-[11.5px] shrink-0">
-          查看差异
-          <ChevronRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          {sessionId && turnOrdinal != null && (
+            <span
+              role="button"
+              tabIndex={0}
+              onClick={(e) => {
+                e.stopPropagation()
+                setRewindOpen(true)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.stopPropagation()
+                  setRewindOpen(true)
+                }
+              }}
+              className={cn(
+                'inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer',
+                rewound
+                  ? 'text-emerald-600 dark:text-emerald-400 hover:text-emerald-500'
+                  : 'text-muted-foreground hover:text-destructive',
+              )}
+            >
+              <Undo2 className="h-3 w-3" />
+              <span>{rewound ? t('activityFeed.rewound', '已撤销') : t('activityFeed.undoTurn', '撤销')}</span>
+            </span>
+          )}
+          <span className="flex items-center gap-1 text-muted-foreground/70 group-hover:text-primary transition-colors text-[11.5px] shrink-0">
+            查看差异
+            <ChevronRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
+          </span>
+        </div>
       </button>
 
       {files.length > 1 && (
@@ -118,6 +172,16 @@ export function TurnFileChanges({ toolCalls, className }: TurnFileChangesProps) 
             </button>
           ))}
         </div>
+      )}
+
+      {sessionId && turnOrdinal != null && (
+        <TurnRewindDialog
+          open={rewindOpen}
+          onOpenChange={setRewindOpen}
+          sessionId={sessionId}
+          ordinal={turnOrdinal}
+          onDone={() => setRewindNonce((n) => n + 1)}
+        />
       )}
     </div>
   )

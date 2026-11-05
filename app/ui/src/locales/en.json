@@ -56,7 +56,6 @@
       "usage": "Usage",
       "settings": "Settings",
       "approvals": "Approvals"
-
     },
     "switchToLight": "Switch to light mode",
     "switchToDark": "Switch to dark mode",
@@ -482,7 +481,6 @@
     "statusRunning": "Running",
     "statusQueued": "Queued",
     "statusFailed": "Failed",
-
     "statusIdle": "Idle",
     "resume": "Resume",
     "pause": "Pause",
@@ -1355,32 +1353,32 @@
       "unavailable": "The current model is unavailable",
       "switched": "{{reason}} — switched: {{from}}{{to}}"
     },
-      "moa": {
-        "asking": "Multi-model council: asking {{names}} for independent takes…",
-        "answered": "Council done ({{elapsed}}s): {{detail}}",
-        "allFailed": "Council advisors unreachable — fell back to single model",
-        "askingTitle": "Multi-model council",
-        "answeredTitle": "Council complete",
-        "failedTitle": "Council failed",
-        "elapsed": "{{elapsed}}s · {{count}} advisors",
-        "noResponse": "No response"
-      },
-      "redTeam": {
-        "title": "Red team patrol found {{count}} risk(s)"
-      },
-      "shadow": {
-        "titleOk": "Shadow workspace validation passed",
-        "titleFail": "Shadow workspace found issues",
-        "changes": "{{count}} file(s) pending merge",
-        "errors": "{{count}} error(s)",
-        "warnings": "{{count}} warning(s)",
-        "autoBlocked": "Auto-merge blocked: fix errors or confirm manually.",
-        "apply": "Accept & merge",
-        "applying": "Merging…",
-        "discard": "Discard changes",
-        "discarding": "Discarding…",
-        "applied": "Merged {{count}} file(s)"
-      },
+    "moa": {
+      "asking": "Multi-model council: asking {{names}} for independent takes…",
+      "answered": "Council done ({{elapsed}}s): {{detail}}",
+      "allFailed": "Council advisors unreachable — fell back to single model",
+      "askingTitle": "Multi-model council",
+      "answeredTitle": "Council complete",
+      "failedTitle": "Council failed",
+      "elapsed": "{{elapsed}}s · {{count}} advisors",
+      "noResponse": "No response"
+    },
+    "redTeam": {
+      "title": "Red team patrol found {{count}} risk(s)"
+    },
+    "shadow": {
+      "titleOk": "Shadow workspace validation passed",
+      "titleFail": "Shadow workspace found issues",
+      "changes": "{{count}} file(s) pending merge",
+      "errors": "{{count}} error(s)",
+      "warnings": "{{count}} warning(s)",
+      "autoBlocked": "Auto-merge blocked: fix errors or confirm manually.",
+      "apply": "Accept & merge",
+      "applying": "Merging…",
+      "discard": "Discard changes",
+      "discarding": "Discarding…",
+      "applied": "Merged {{count}} file(s)"
+    },
     "refs": {
       "loaded": "Read {{resolved}}/{{total}} references",
       "truncated": "{{count}} truncated by the token budget",
@@ -1410,7 +1408,6 @@
     "notConnected": "Backend not connected. Make sure the Python backend is running (port 8765) and try again.",
     "withdrawFailed": "Not connected to the backend — nothing was withdrawn. Both the local and backend histories are unchanged."
   },
-
   "queue": {
     "justNow": "just now",
     "seconds": "{{n}}s",
@@ -1521,7 +1518,9 @@
     "actionExecuting": "Execute command",
     "actionAsking": "Ask user",
     "actionWebSearch": "Web search",
-    "actionWebFetch": "Fetch page"
+    "actionWebFetch": "Fetch page",
+    "undoTurn": "Undo",
+    "rewound": "Undone"
   },
   "feed": {
     "subagents": "Subagents",
@@ -1539,5 +1538,29 @@
     "noWorkspaceTitle": "No workspace open",
     "noWorkspaceHint": "Pick a project folder in the sidebar first — the terminal starts in that directory.",
     "pickWorkspace": "Choose folder"
+  },
+  "rewind": {
+    "title": "Undo this turn's file changes",
+    "description": "Every file is checked again before anything is written. If even one file cannot be safely undone, no file is written.",
+    "loading": "Checking files…",
+    "willRestore": "Restore {{n}} file(s)",
+    "willDelete": "Delete {{n}} newly created file(s)",
+    "ignored": "Ignored {{n}}",
+    "unsafe": "Cannot safely undo {{n}}",
+    "blocked": "Some files cannot be safely undone, so nothing was written.",
+    "blockedHint": "Restore these files to how the turn left them, or discard your edits in the editor, then try again.",
+    "nothingToUndo": "This turn has no file changes to undo.",
+    "alreadyUndone": "This turn's changes have already been undone.",
+    "done": "Undone: {{restore}} restored, {{remove}} deleted",
+    "doneSkipped": "{{n}} file(s) had no stored original and were left as-is.",
+    "confirm": "Undo changes",
+    "reapply": "Reapply",
+    "failed": "The undo failed and nothing was written.",
+    "reasonTooLarge": "over 2 MiB, no original was stored",
+    "reasonDirectory": "directories are not covered",
+    "reasonNoPostImage": "no record of the file when the turn ended",
+    "reasonExternalModified": "changed outside the app after the turn",
+    "reasonUnreadable": "the current file could not be read",
+    "reasonUnknown": "cannot be undone"
   }
 }

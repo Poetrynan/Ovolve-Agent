@@ -37,12 +37,28 @@
  */
 
 import { spawnSync } from "node:child_process";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import { openSqlite, type SqliteConnection, type Row } from "./sqlite_connection.js";
 import { dbDir } from "./user_dirs.js";
+
+
+export function sha256_hex(buf: Buffer | Uint8Array | string): string {
+  return crypto.createHash("sha256").update(buf as any).digest("hex");
+}
+
+/** node:sqlite hands BLOBs back as Uint8Array; Buffer.from is the one shape the
+ *  rest of this module (and every caller) can compare and write. */
+export function to_buffer(val: any): Buffer | null {
+  if (val == null) return null;
+  if (Buffer.isBuffer(val)) return val;
+  if (val instanceof Uint8Array) return Buffer.from(val);
+  if (typeof val === "string") return Buffer.from(val, "utf-8");
+  return null;
+}
 
 export const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024; // 2 MiB — plenty for source, cheap to store
 
@@ -205,6 +221,31 @@ export class SnapshotStore {
     this._safe_add_column("fold_id", "TEXT DEFAULT ''");
     this._safe_add_column("label", "TEXT DEFAULT ''");
     this._safe_add_column("turn_id", "TEXT DEFAULT ''");
+    this._safe_add_column("post_sha256", "TEXT DEFAULT ''");
+    this._conn.execute(`
+      CREATE TABLE IF NOT EXISTS turn_rewinds (
+        rewind_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        state TEXT NOT NULL DEFAULT 'applied',
+        summary TEXT DEFAULT '{}'
+      )
+    `);
+    this._conn.execute(`
+      CREATE TABLE IF NOT EXISTS turn_rewind_files (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        rewind_id TEXT NOT NULL,
+        path TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        content BLOB,
+        applied_sha TEXT DEFAULT ''
+      )
+    `);
+    this._conn.execute(
+      "CREATE INDEX IF NOT EXISTS idx_rewind_files ON turn_rewind_files(rewind_id)"
+    );
+
     this._conn.execute(`
             CREATE TABLE IF NOT EXISTS turn_snapshots (
                 turn_id TEXT PRIMARY KEY,

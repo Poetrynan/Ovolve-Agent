@@ -198,6 +198,15 @@ export const ROUTE_TABLE: readonly RouteSpec[] = [
   { m: "POST", p: "/api/subagents/{id}/kill", h: "handle_subagent_kill", seg: "S6", src: 5036, parse: "none", seams: ["subagentRuntime"] },
   { m: "GET", p: "/api/rollback", h: "handle_rollback_list", seg: "S6", src: 5224, parse: "none", seams: ["app:ROUTER_KEY", "snapshotStore"] },
   { m: "POST", p: "/api/rollback", h: "handle_rollback_apply", seg: "S6", src: 5238, parse: "json=await request.json() / except Exception -> {}", seams: ["app:ROUTER_KEY", "snapshotStore"] },
+  // Undo one turn's file changes (pre-flight -> apply -> reapply)
+  { m: "GET", p: "/api/sessions/{id}/turn-rewind", h: "handle_turn_rewind_preview", seg: "S6", src: 5224, parse: "none", seams: ["snapshotStore", "storage"] },
+  { m: "GET", p: "/api/sessions/{id}/turn-rewind/state", h: "handle_turn_rewind_state", seg: "S6", src: 5224, parse: "none", seams: ["snapshotStore", "storage"] },
+  { m: "POST", p: "/api/sessions/{id}/turn-rewind", h: "handle_turn_rewind_apply", seg: "S6", src: 5238, parse: "json=await request.json() / except Exception -> {}", seams: ["snapshotStore", "storage"] },
+  { m: "POST", p: "/api/sessions/{id}/turn-rewind/reapply", h: "handle_turn_rewind_reapply", seg: "S6", src: 5238, parse: "json=await request.json() / except Exception -> {}", seams: ["snapshotStore", "storage"] },
+  // Aliases for /api/rewind
+  { m: "GET", p: "/api/rewind/preflight", h: "handle_turn_rewind_preview", seg: "S6", src: 5224, parse: "none", seams: ["snapshotStore", "storage"] },
+  { m: "POST", p: "/api/rewind/apply", h: "handle_turn_rewind_apply", seg: "S6", src: 5238, parse: "json=await request.json() / except Exception -> {}", seams: ["snapshotStore", "storage"] },
+  { m: "POST", p: "/api/rewind/redo", h: "handle_turn_rewind_reapply", seg: "S6", src: 5238, parse: "json=await request.json() / except Exception -> {}", seams: ["snapshotStore", "storage"] },
   { m: "GET", p: "/api/checkpoints", h: "handle_checkpoints", seg: "S6", src: 5262, parse: "none", seams: ["app:ROUTER_KEY", "snapshotStore", "storage"] },
   { m: "GET", p: "/api/checkpoints/preview", h: "handle_checkpoint_preview", seg: "S6", src: 5299, parse: "none", seams: ["app:ROUTER_KEY", "snapshotStore"] },
   { m: "POST", p: "/api/checkpoints/label", h: "handle_checkpoint_label", seg: "S6", src: 5314, parse: "json=await request.json() / except Exception -> {}", seams: ["app:ROUTER_KEY", "snapshotStore"] },
@@ -394,6 +403,10 @@ export type HandlerName =
   | "handle_relations"
   | "handle_reload_hooks"
   | "handle_rollback_apply"
+  | "handle_turn_rewind_preview"
+  | "handle_turn_rewind_state"
+  | "handle_turn_rewind_apply"
+  | "handle_turn_rewind_reapply"
   | "handle_rollback_list"
   | "handle_run_goal"
   | "handle_search_sessions"

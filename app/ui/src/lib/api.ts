@@ -1,16 +1,17 @@
 // Vite dev (port 5173) uses same-origin + proxy to avoid CORS.
 // Tauri / packaged builds talk to the Python server on 8765 directly.
 function isViteDevHost(): boolean {
-  if (typeof window === 'undefined') return false
+  if (typeof window === 'undefined' || !window.location) return false
   const { hostname, protocol } = window.location
-  return (hostname === 'localhost' || hostname === '127.0.0.1') && protocol.startsWith('http')
+  return (hostname === 'localhost' || hostname === '127.0.0.1') && protocol?.startsWith('http')
 }
 
 export let API_BASE = isViteDevHost() ? '' : 'http://127.0.0.1:8765'
 
-export let WS_URL = isViteDevHost()
-  ? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`
-  : 'ws://127.0.0.1:8765/ws'
+export let WS_URL =
+  typeof window !== 'undefined' && window.location && isViteDevHost()
+    ? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`
+    : 'ws://127.0.0.1:8765/ws'
 
 // ---------------------------------------------------------------------------
 // Local API token (B1).

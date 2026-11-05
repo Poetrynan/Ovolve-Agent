@@ -512,6 +512,7 @@ function labelFor(workspace: string): string {
 // subscribing to it at module scope hits its TDZ under native ESM (dev server)
 // and takes the whole app down before the first render.
 queueMicrotask(() => {
+  if (!useAgentStore || typeof useAgentStore.getState !== 'function') return
   let lastSid = useAgentStore.getState().sessionId
   useAgentStore.subscribe((state) => {
     if (state.sessionId === lastSid) return

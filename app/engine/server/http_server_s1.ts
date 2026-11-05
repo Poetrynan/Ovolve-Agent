@@ -3415,6 +3415,32 @@ export class WebSocketHandler {
       return;
     }
 
+    // Undoing a turn's files and deleting the rest of the conversation are one
+    // promise, so they rise or fall together: if any file cannot be safely put
+    // back, the chat is left alone too. A half-restored tree next to a truncated
+    // history is worse than doing nothing.
+    if (rollback_files) {
+      const rw = await import("../rewind.js");
+      const plan = rw.build_plan_from(sid, py_int(seq));
+      const running = rw.turns_running_since(sid, py_int(seq));
+      if (running.length > 0 || !plan.canApply) {
+        await this._broadcast({
+          type: "session_truncate_refused",
+          timestamp: this.seams.now(),
+          sessionId: sid,
+          payload: {
+            ok: false,
+            seq,
+            userOrdinal: ordinal,
+            reason: running.length > 0 ? "turnRunning" : "unsafe",
+            runningTurns: running,
+            plan,
+          },
+        });
+        return;
+      }
+    }
+
     const deleted = storage.truncate_after_seq(sid, seq);
 
     let files: unknown = null;

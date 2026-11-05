@@ -318,13 +318,11 @@
       "usage": "用量统计",
       "settings": "设置",
       "approvals": "待确认审批"
-
     },
     "switchToLight": "切换到明亮模式",
     "switchToDark": "切换到暗黑模式",
     "darkMode": "暗黑模式",
     "lightMode": "明亮模式",
-
     "toggle": "切换",
     "newChat": "新对话",
     "searchPlaceholder": "搜索对话",
@@ -464,7 +462,6 @@
       "baseline_other": "基线复发 {{count}} 次"
     }
   },
-
   "goalsPage": {
     "title": "目标与自动化看板",
     "badge": "Goal Tracking",
@@ -484,7 +481,6 @@
     "statusRunning": "执行中",
     "statusQueued": "排队中",
     "statusFailed": "失败",
-
     "statusIdle": "待执行",
     "resume": "继续",
     "pause": "暂停",
@@ -1367,7 +1363,6 @@
     "proposalReplaces": "采纳后将替换掉此条旧规则",
     "proposalWriteFailed": "已采纳，但写入文件失败：{{error}}"
   },
-
   "activityFeed": {
     "statusDone": "· 已完成",
     "statusFailed": "失败",
@@ -1413,7 +1408,9 @@
     "actionExecuting": "执行命令",
     "actionAsking": "询问用户",
     "actionWebSearch": "全网检索",
-    "actionWebFetch": "读取网页"
+    "actionWebFetch": "读取网页",
+    "undoTurn": "撤销",
+    "rewound": "已撤销"
   },
   "feed": {
     "subagents": "子代理",
@@ -1460,7 +1457,6 @@
       "elapsed": "{{elapsed}}s · {{count}} 位 advisor",
       "noResponse": "无响应"
     },
-
     "redTeam": {
       "title": "红队巡逻发现 {{count}} 处风险"
     },
@@ -1490,5 +1486,29 @@
     "noWorkspaceTitle": "未打开工作区",
     "noWorkspaceHint": "请先在侧边栏选择一个项目文件夹，终端会在该目录下启动。",
     "pickWorkspace": "选择文件夹"
+  },
+  "rewind": {
+    "title": "撤销这一轮的文件改动",
+    "description": "撤销前会重新检查每个文件。只要有一个文件不能安全撤销，就一个文件都不会写。",
+    "loading": "正在检查文件…",
+    "willRestore": "将恢复 {{n}} 个文件",
+    "willDelete": "将删除 {{n}} 个新建文件",
+    "ignored": "已忽略 {{n}} 个",
+    "unsafe": "不能安全撤销 {{n}} 个",
+    "blocked": "存在不能安全撤销的文件，未写入任何文件。",
+    "blockedHint": "把这些文件恢复到任务结束时的样子，或先在编辑器里放弃对它们的改动，再回来撤销。",
+    "nothingToUndo": "这一轮没有可以撤销的文件改动。",
+    "alreadyUndone": "这一轮的改动已经撤销。",
+    "done": "已撤销：恢复 {{restore}} 个，删除 {{remove}} 个",
+    "doneSkipped": "有 {{n}} 个文件没有存下原内容，保持原样。",
+    "confirm": "确认撤销",
+    "reapply": "重新应用",
+    "failed": "撤销失败，没有写入任何文件。",
+    "reasonTooLarge": "文件超过 2 MiB，没有存下原内容",
+    "reasonDirectory": "目录不在撤销范围内",
+    "reasonNoPostImage": "没有记录任务结束时的文件内容",
+    "reasonExternalModified": "任务结束后被外部修改过",
+    "reasonUnreadable": "当前文件读不出来",
+    "reasonUnknown": "无法撤销"
   }
 }

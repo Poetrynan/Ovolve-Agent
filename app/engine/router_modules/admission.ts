@@ -2463,6 +2463,15 @@ export class RouterAdmissionMixin {
     // Context-pressure evolution check and active compaction post TURN_COMPLETED
     await this._maybe_fold_on_pressure(context);
 
+    try {
+      const snap = await import("../snapshot_store.js");
+      const tid = `turn_${this._turn_seq}`;
+      snap.get_snapshot_store().turn_finish(this.session_id, tid);
+      snap.get_snapshot_store().seal_turn(tid);
+    } catch {
+      // pass
+    }
+
     // The usage figures ride along in meta so a programmatic caller (the goal
     // scheduler) can charge this turn's real spend to its budget. Previously
     // the worker had no way to learn what a turn cost and billed a flat

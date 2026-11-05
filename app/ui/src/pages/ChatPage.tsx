@@ -745,7 +745,12 @@ export default function ChatPage({
                           <ChatImages images={msg.images} />
                         )}
                         {!isUser && Boolean(msg.toolCalls?.length) && (
-                          <TurnFileChanges toolCalls={msg.toolCalls || []} className="mt-1" />
+                          <TurnFileChanges
+                            toolCalls={msg.toolCalls || []}
+                            sessionId={sessionId}
+                            turnOrdinal={Math.max(0, messages.slice(0, i + 1).filter((m) => m.role === 'user').length - 1)}
+                            className="mt-1"
+                          />
                         )}
                       </div>
                     </div>

@@ -3254,3 +3254,100 @@ export async function handle_token_analytics(
  * ──────────────────────────────────────────────────────────────────────── */
 
 // PORT STATUS: 本文件无 TODO(port)。
+
+/* ─── Turn Rewind Handlers ────────────────────────────────────────────────── */
+
+async function _rewind_params(request: WebRequest): Promise<Record<string, unknown>> {
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    body = {};
+  }
+  const q: Record<string, unknown> = {};
+  if (request.query && typeof request.query.get === "function") {
+    for (const k of ["id", "sessionId", "turnId", "turn_id", "ordinal", "turnIndex", "rewindId", "rewind_id"]) {
+      const v = request.query.get(k);
+      if (v !== null && v !== undefined) q[k] = v;
+    }
+  }
+  return { ...q, ...body };
+}
+
+async function _resolve_turn_id(request: WebRequest, sid: string, seams: HttpS6Seams): Promise<string> {
+  const p = await _rewind_params(request);
+  const raw = String(p["turnId"] ?? p["turn_id"] ?? "").trim();
+  if (raw) return raw.startsWith("turn_") ? raw : `turn_${raw}`;
+  const ord = p["ordinal"] ?? p["turnIndex"];
+  if (ord !== undefined && ord !== null && Number.isFinite(Number(ord))) {
+    try {
+      const st = seams.storage_module().get_storage() as any;
+      const seq = st.seq_of_nth_user_message(sid, Number(ord));
+      if (seq !== null && seq !== undefined) return `turn_${seq}`;
+    } catch {
+      // fall through
+    }
+  }
+  return "";
+}
+
+export async function handle_turn_rewind_preview(
+  request: WebRequest,
+  seams: HttpS6Seams = resolve_http_s6_seams(),
+): Promise<WebResponse> {
+  const sid = request.match_info.get("id") || request.match_info.get("sessionId") || request.query.get("sessionId");
+  if (!sid) return json_response({ error: "sessionId required" }, 400);
+  const turn_id = await _resolve_turn_id(request, sid as string, seams);
+  if (!turn_id) return json_response({ error: "turnId or ordinal is required" }, 400);
+  const rw = await import("../rewind.js");
+  const store = seams.snapshot_store_module().get_snapshot_store() as any;
+  return json_response(rw.build_plan(turn_id, store));
+}
+
+export async function handle_turn_rewind_state(
+  request: WebRequest,
+  seams: HttpS6Seams = resolve_http_s6_seams(),
+): Promise<WebResponse> {
+  const sid = request.match_info.get("id") || request.match_info.get("sessionId") || request.query.get("sessionId");
+  if (!sid) return json_response({ error: "sessionId required" }, 400);
+  const turn_id = await _resolve_turn_id(request, sid as string, seams);
+  if (!turn_id) return json_response({ error: "turnId or ordinal is required" }, 400);
+  const ss = seams.snapshot_store_module().get_snapshot_store() as any;
+  const latest = ss.latest_rewind_for_turn(turn_id);
+  const rewoundAt =
+    latest && String(latest.row.state) === "applied"
+      ? {
+          rewindId: String(latest.row.rewind_id),
+          state: String(latest.row.state),
+          createdAt: Number(latest.row.created_at || 0),
+        }
+      : null;
+  return json_response({ turnId: turn_id, rewoundAt });
+}
+
+export async function handle_turn_rewind_apply(
+  request: WebRequest,
+  seams: HttpS6Seams = resolve_http_s6_seams(),
+): Promise<WebResponse> {
+  const sid = request.match_info.get("id") || request.match_info.get("sessionId") || request.query.get("sessionId");
+  if (!sid) return json_response({ error: "sessionId required" }, 400);
+  const turn_id = await _resolve_turn_id(request, sid as string, seams);
+  if (!turn_id) return json_response({ error: "turnId or ordinal is required" }, 400);
+  const rw = await import("../rewind.js");
+  const store = seams.snapshot_store_module().get_snapshot_store() as any;
+  return json_response(rw.apply_rewind(sid as string, turn_id, store));
+}
+
+export async function handle_turn_rewind_reapply(
+  request: WebRequest,
+  seams: HttpS6Seams = resolve_http_s6_seams(),
+): Promise<WebResponse> {
+  const sid = request.match_info.get("id") || request.match_info.get("sessionId") || request.query.get("sessionId");
+  if (!sid) return json_response({ error: "sessionId required" }, 400);
+  const p = await _rewind_params(request);
+  const rewind_id = String(p["rewindId"] ?? p["rewind_id"] ?? "").trim();
+  if (!rewind_id) return json_response({ error: "rewindId is required" }, 400);
+  const rw = await import("../rewind.js");
+  const store = seams.snapshot_store_module().get_snapshot_store() as any;
+  return json_response(rw.reapply_rewind(sid as string, rewind_id, store));
+}
