@@ -13,6 +13,26 @@
    hljs token classes with bespoke Apple/Linear ultra-clean tokens,
    designed specifically for frosted glass surfaces in light and dark modes. */
 @layer base {
+  /* Ultra-smooth overlay scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border-radius: 999px;
+    transition: background-color 0.2s ease;
+  }
+  *:hover::-webkit-scrollbar-thumb {
+    background-color: rgba(140, 140, 140, 0.25);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(140, 140, 140, 0.45);
+  }
+
   .hljs { color: hsl(var(--foreground)); background: transparent; }
 
   /* Comments & Docs */

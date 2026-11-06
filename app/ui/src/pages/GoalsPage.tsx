@@ -162,7 +162,13 @@ function GoalAcceptanceGateSection({ goalId }: { goalId: string }) {
   )
 }
 
-export default function GoalsPage() {
+export default function GoalsPage({
+  embedded = false,
+  openCreateTrigger,
+}: {
+  embedded?: boolean
+  openCreateTrigger?: number
+} = {}) {
   const { t } = useTranslation()
   const {
     goals, fetchGoals, createGoal, updateGoal, deleteGoal,
@@ -173,6 +179,12 @@ export default function GoalsPage() {
   const [filter, setFilter] = useState<FilterTab>('all')
 
   useEffect(() => { void fetchGoals() }, [fetchGoals])
+
+  useEffect(() => {
+    if (openCreateTrigger && openCreateTrigger > 0) {
+      setCreateOpen(true)
+    }
+  }, [openCreateTrigger])
 
   const handleCreate = (text?: string) => {
     const target = (text ?? newGoal).trim()
@@ -210,8 +222,11 @@ export default function GoalsPage() {
   ]
 
   return (
-    <div className="container mx-auto py-8 px-4 max-w-5xl space-y-6 animate-fade-in">
+    <div className={cn(
+      embedded ? 'space-y-6 animate-fade-in' : 'container mx-auto py-8 px-4 max-w-5xl space-y-6 animate-fade-in'
+    )}>
       {/* Header & Integrated Action Bar */}
+      {!embedded && (
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-border/40">
         <div>
           <div className="flex items-center gap-2.5">
@@ -259,6 +274,7 @@ export default function GoalsPage() {
           </Button>
         </div>
       </div>
+      )}
 
       {/* Error banner */}
       {error && (

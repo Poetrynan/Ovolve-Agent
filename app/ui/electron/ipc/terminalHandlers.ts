@@ -8,7 +8,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import os from 'os'
 import { randomUUID } from 'crypto'
 import type { IPCContext } from './index'
-import { grantWorkspacePaths, resolveTerminalCwd, scopedPath } from '../pathScope'
+import { grantWorkspacePaths, resolveTerminalCwd, scopedPath, getDefaultProjectsDir } from '../pathScope'
 
 const BLOCKED_PATTERNS: RegExp[] = [
   /\brm\s+-rf\b/i,
@@ -30,6 +30,7 @@ interface TerminalSession {
   write: (data: string) => void
   resize: (cols: number, rows: number) => void
   kill: () => void
+  getHistory: () => string
 }
 
 const sessions = new Map<string, TerminalSession>()
@@ -51,7 +52,7 @@ function shellSpec(cwd: string): { file: string; args: string[] } {
   if (process.platform === 'win32') {
     return {
       file: 'powershell.exe',
-      args: ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass'],
+      args: ['-NoLogo', '-ExecutionPolicy', 'Bypass'],
     }
   }
   const shell = process.env.SHELL || '/bin/bash'
@@ -73,19 +74,16 @@ function allWindows(ctx: IPCContext): BrowserWindow[] {
   return out
 }
 
-function attachDataPump(
-  ctx: IPCContext,
-  sessionId: string,
-  onData: (cb: (data: string) => void) => void,
-) {
-  onData((data) => {
-    broadcast(allWindows(ctx), 'terminal:data', { sessionId, data })
-  })
-}
-
 function createSession(ctx: IPCContext, sessionId: string, cwd: string): TerminalSession {
   const pty = loadPty()
   const spec = shellSpec(cwd)
+  let history = ''
+  const record = (data: string) => {
+    history += data
+    if (history.length > 250_000) {
+      history = history.slice(-150_000)
+    }
+  }
 
   if (pty) {
     const term = pty.spawn(spec.file, spec.args, {
@@ -100,7 +98,11 @@ function createSession(ctx: IPCContext, sessionId: string, cwd: string): Termina
         GIT_TERMINAL_PROMPT: '0',
       },
     })
-    attachDataPump(ctx, sessionId, (cb) => term.onData(cb))
+    term.onData((data) => {
+      const clean = typeof data === 'string' ? data.replace(/[\x07\a]/g, '') : data
+      record(clean)
+      broadcast(allWindows(ctx), 'terminal:data', { sessionId, data: clean })
+    })
     return {
       id: sessionId,
       cwd,
@@ -111,6 +113,7 @@ function createSession(ctx: IPCContext, sessionId: string, cwd: string): Termina
       kill: () => {
         try { term.kill() } catch { /* ignore */ }
       },
+      getHistory: () => history,
     }
   }
 
@@ -123,9 +126,11 @@ function createSession(ctx: IPCContext, sessionId: string, cwd: string): Termina
   }) as ChildProcessWithoutNullStreams
 
   const pump = (buf: Buffer) => {
+    const clean = buf.toString('utf8').replace(/[\x07\a]/g, '')
+    record(clean)
     broadcast(allWindows(ctx), 'terminal:data', {
       sessionId,
-      data: buf.toString('utf8'),
+      data: clean,
     })
   }
   proc.stdout.on('data', pump)
@@ -147,6 +152,7 @@ function createSession(ctx: IPCContext, sessionId: string, cwd: string): Termina
         }
       } catch { /* ignore */ }
     },
+    getHistory: () => history,
   }
 }
 
@@ -199,14 +205,31 @@ export function registerTerminalHandlers(ctx: IPCContext) {
       }
       const safeCwd = resolveTerminalCwd(cwd, '工作目录')
       const id = String(sessionId || randomUUID())
-      sessions.get(id)?.kill()
-      const sess = createSession(ctx, id, safeCwd)
-      sessions.set(id, sess)
-      return { ok: true, sessionId: id, cwd: safeCwd, pty: loadPty() !== null }
+      let sess = sessions.get(id)
+      if (!sess) {
+        sess = createSession(ctx, id, safeCwd)
+        sessions.set(id, sess)
+      }
+      return {
+        ok: true,
+        sessionId: id,
+        cwd: safeCwd,
+        pty: loadPty() !== null,
+        history: sess.getHistory(),
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       return { ok: false, error: msg }
     }
+  })
+
+  ipcMain.handle('terminal:getHistory', async (_e, sessionId: string) => {
+    const sess = sessions.get(String(sessionId || ''))
+    return sess ? sess.getHistory() : ''
+  })
+
+  ipcMain.handle('terminal:getDefaultProjectsDir', async () => {
+    return getDefaultProjectsDir()
   })
 
   ipcMain.handle('terminal:write', async (_e, sessionId: string, data: string) => {

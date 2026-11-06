@@ -54,6 +54,7 @@ import {
   type PanelImperativeHandle,
 } from '@components/ui/resizable'
 import { SidePanel } from '@components/workspace/SidePanel'
+import { TerminalPanel } from '@components/workspace/TerminalPanel'
 import { useSidePanelStore } from '@store/sidePanelStore'
 
 
@@ -107,7 +108,10 @@ export default function ChatPage({
   const isSwitchingSession = Boolean(activeSessionId && sessionId && activeSessionId !== sessionId)
   const [draft, setDraft] = useState('')
 
-  const [agentPanelOpen, setAgentPanelOpen] = useState(true)
+  const isSidePanelOpen = useSidePanelStore((s) => s.isSidePanelOpen)
+  const setSidePanelOpen = useSidePanelStore((s) => s.setSidePanelOpen)
+  const isBottomTerminalOpen = useSidePanelStore((s) => s.isBottomTerminalOpen)
+  const setBottomTerminalOpen = useSidePanelStore((s) => s.setBottomTerminalOpen)
   // Which panels the right column holds now lives in `sidePanelStore` — it is
   // persisted, and `SidePanel` owns the strip that switches between them.
 
@@ -211,29 +215,49 @@ export default function ChatPage({
   // header buttons calls collapse()/expand() rather than conditionally
   // mounting, which matches the sash-driven collapse behaviour.
   const rightPanelRef = useRef<PanelImperativeHandle | null>(null)
+  const bottomTerminalPanelRef = useRef<PanelImperativeHandle | null>(null)
   const { defaultLayout, onLayoutChanged } = useStoredLayout('ovolve-chat-layout')
+  const { defaultLayout: defaultVerticalLayout, onLayoutChanged: onVerticalLayoutChanged } = useStoredLayout('ovolve-chat-vertical-layout')
 
   const revealSignal = useSidePanelStore((s) => s.revealSignal)
 
   useEffect(() => {
     const panel = rightPanelRef.current
     if (!panel) return
-    if (agentPanelOpen) {
+    if (isSidePanelOpen) {
       if (panel.isCollapsed()) panel.expand()
     } else {
       if (!panel.isCollapsed()) panel.collapse()
     }
-  }, [agentPanelOpen])
+  }, [isSidePanelOpen])
+
+  useEffect(() => {
+    const panel = bottomTerminalPanelRef.current
+    if (!panel) return
+    if (isBottomTerminalOpen) {
+      if (panel.isCollapsed()) {
+        panel.expand()
+      }
+      try {
+        const size = panel.getSize()
+        if (size.asPercentage < 32) {
+          panel.resize('42%')
+        }
+      } catch { /* ignore */ }
+    } else {
+      if (!panel.isCollapsed()) panel.collapse()
+    }
+  }, [isBottomTerminalOpen])
 
   useEffect(() => {
     if (revealSignal > 0) {
-      setAgentPanelOpen(true)
+      setSidePanelOpen(true)
       const panel = rightPanelRef.current
       if (panel && panel.isCollapsed()) {
         panel.expand()
       }
     }
-  }, [revealSignal])
+  }, [revealSignal, setSidePanelOpen])
 
   useEffect(() => {
     connect()
@@ -312,7 +336,7 @@ export default function ChatPage({
         autoSend: Boolean(prompt),
         forceNewTab: false,
       })
-      setAgentPanelOpen(true)
+      setSidePanelOpen(true)
       return
     }
 
@@ -344,15 +368,15 @@ export default function ChatPage({
     // the same command twice focuses the existing tab rather than duplicating it.
     toggleBrowserPanel: () => {
       useSidePanelStore.getState().openTab('browser')
-      setAgentPanelOpen(true)
+      setSidePanelOpen(true)
     },
     openFilesPanel: () => {
       useSidePanelStore.getState().openTab('files')
-      setAgentPanelOpen(true)
+      setSidePanelOpen(true)
     },
     openSideChat: () => {
       useSideChatStore.getState().askInSideChat({ forceNewTab: false })
-      setAgentPanelOpen(true)
+      setSidePanelOpen(true)
     },
 
     foldContext: () => useAgentStore.getState().foldContext(),
@@ -571,11 +595,15 @@ export default function ChatPage({
           producing a transient scrollbar. MessageScroller still scrolls normally —
           it owns its own `overflow-y-auto` under a `flex-1 min-h-0`. */}
       <ResizablePanel id="chat-center" defaultSize="76%" minSize="35%" className="overflow-hidden min-h-0">
-        {/* `relative` is required by the two `mode="popLayout"` groups below:
-            popLayout takes an exiting child out of flow with `position:absolute`,
-            which needs a positioned ancestor to resolve against — otherwise the
-            leaving element snaps to some outer origin as it fades. */}
-        <div className="relative flex flex-col w-full min-w-0 min-h-0 h-full overflow-hidden">
+        <ResizablePanelGroup
+          orientation="vertical"
+          id="ovolve-chat-center-vertical"
+          defaultLayout={defaultVerticalLayout}
+          onLayoutChanged={onVerticalLayoutChanged}
+          className="h-full w-full min-h-0"
+        >
+          <ResizablePanel id="chat-center-messages" defaultSize="58%" minSize="25%">
+            <div className="relative flex flex-col w-full min-w-0 min-h-0 h-full overflow-hidden">
         {/* Header — session title + workspace pill + git branch + side panel toggle */}
         <header className="flex items-center gap-2.5 px-4 py-2 border-b border-border/30 bg-card/40 backdrop-blur-2xl min-h-[44px]">
           {onToggleSidebar && (
@@ -597,7 +625,7 @@ export default function ChatPage({
 
           {/* Dual-posture Tripartite Capsule (when conversation has messages) */}
           {messages.length > 0 && (
-            <SessionTripartiteCapsule variant="header" hideBranch className="hidden sm:inline-flex ml-1" />
+            <SessionTripartiteCapsule variant="header" className="hidden sm:inline-flex ml-1" />
           )}
 
           {/* Connection status dot */}
@@ -611,11 +639,11 @@ export default function ChatPage({
             <GitStatusPill
               onOpenPanel={() => {
                 useSidePanelStore.getState().openTab('git')
-                setAgentPanelOpen(true)
+                setSidePanelOpen(true)
               }}
               onOpenFiles={() => {
                 useSidePanelStore.getState().openTab('files')
-                setAgentPanelOpen(true)
+                setSidePanelOpen(true)
               }}
             />
 
@@ -652,7 +680,7 @@ export default function ChatPage({
                   type="button"
                   onClick={() => {
                     useSideChatStore.getState().askInSideChat({ forceNewTab: false })
-                    setAgentPanelOpen(true)
+                    setSidePanelOpen(true)
                   }}
                   aria-label={t('sidePanel.tabs.sidechat', '侧边聊天')}
                   className="flex items-center justify-center h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors duration-150 press-feedback shrink-0"
@@ -665,22 +693,7 @@ export default function ChatPage({
               </TooltipContent>
             </Tooltip>
 
-            <Tooltip>
 
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => setAgentPanelOpen(v => !v)}
-                  aria-label={agentPanelOpen ? t('chatPage.closeToolPanel') : t('chatPage.openToolPanel')}
-                  className="flex items-center justify-center h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors duration-150 press-feedback shrink-0"
-                >
-                  {agentPanelOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                <p>{t('chatPage.toolPanelTooltip')}</p>
-              </TooltipContent>
-            </Tooltip>
           </div>
         </header>
 
@@ -966,11 +979,10 @@ export default function ChatPage({
                 onResume={resumeTurn}
                 slashActions={slashActions}
                 onSlashInsert={handleSlashInsert}
-                scopeSlot={<SessionTripartiteCapsule variant="composer" />}
               />
               {messages.length === 0 && (
                 <div className="flex items-center h-9 px-2 pt-0.5">
-                  <SessionTripartiteCapsule variant="hero" hideBranch />
+                  <SessionTripartiteCapsule variant="hero" />
                 </div>
               )}
             </div>
@@ -997,7 +1009,35 @@ export default function ChatPage({
             <ChatHeroChips onPick={(prompt) => setDraft(prompt)} />
           </div>
         )}
-        </div>
+            </div>
+          </ResizablePanel>
+
+          <ResizableHandle
+            onDoubleClick={() => {
+              bottomTerminalPanelRef.current?.resize('42%')
+            }}
+            className="hover:bg-border/70 transition-colors data-[panel-collapsed=true]:hidden"
+            title="拖拽调整终端高度 · 双击恢复默认 (42%)"
+          />
+
+          {/* Bottom Terminal Drawer (MiMo / VS Code / Trae style) */}
+          <ResizablePanel
+            panelRef={bottomTerminalPanelRef}
+            id="chat-center-bottom-terminal"
+            defaultSize="42%"
+            minSize="28%"
+            maxSize="75%"
+            collapsible
+            collapsedSize={0}
+            className="overflow-hidden border-t border-border/30 bg-card/45 backdrop-blur-2xl data-[panel-collapsed=true]:border-t-0"
+          >
+            <TerminalPanel
+              sessionId="ovolve-bottom-terminal"
+              active={isBottomTerminalOpen}
+              onClose={() => setBottomTerminalOpen(false)}
+            />
+          </ResizablePanel>
+        </ResizablePanelGroup>
       </ResizablePanel>
 
       {/* Right panel — contextual depending on active tab.
@@ -1022,7 +1062,7 @@ export default function ChatPage({
         collapsedSize={0}
         className="overflow-hidden border-l border-border/30 bg-card/45 backdrop-blur-2xl data-[panel-collapsed=true]:border-l-0"
       >
-        <SidePanel onCollapse={() => setAgentPanelOpen(false)} />
+        <SidePanel onCollapse={() => setSidePanelOpen(false)} />
       </ResizablePanel>
 
 
@@ -1097,7 +1137,7 @@ export default function ChatPage({
                 autoSend: false,
                 forceNewTab: false,
               })
-              setAgentPanelOpen(true)
+              setSidePanelOpen(true)
               setSelectionQuote(null)
               window.getSelection()?.removeAllRanges()
             }}

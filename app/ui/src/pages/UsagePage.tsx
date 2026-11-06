@@ -258,7 +258,7 @@ function ProviderBadge({
   )
 }
 
-export default function UsagePage() {
+export default function UsagePage({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useTranslation()
   const [range, setRange] = useState<number>(30)
   const [stats, setStats] = useState<UsageStats | null>(null)

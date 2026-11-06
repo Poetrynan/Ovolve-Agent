@@ -55,7 +55,8 @@
       "evolution": "Evolution & Habits",
       "usage": "Usage",
       "settings": "Settings",
-      "approvals": "Approvals"
+      "approvals": "Approvals",
+      "automation": "Automation"
     },
     "switchToLight": "Switch to light mode",
     "switchToDark": "Switch to dark mode",
@@ -557,7 +558,8 @@
     "statusPaused": "○ Paused",
     "nextLabel": "Next:",
     "start": "Start",
-    "pause": "Pause"
+    "pause": "Pause",
+    "resume": "Resume"
   },
   "botPage": {
     "platforms": {
@@ -1645,5 +1647,9 @@
     "reasonExternalModified": "changed outside the app after the turn",
     "reasonUnreadable": "the current file could not be read",
     "reasonUnknown": "cannot be undone"
+  },
+  "layout": {
+    "toggleBottomTerminal": "Toggle Bottom Terminal (Ctrl+J)",
+    "toggleSidePanel": "Toggle Right Panel"
   }
 }

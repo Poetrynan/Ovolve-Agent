@@ -15,6 +15,7 @@
 // list on a later launch still resolve (they were dialog-picked originally).
 import fsSync from 'fs'
 import path from 'path'
+import os from 'os'
 
 export class PathDeniedError extends Error {
   constructor(message: string) {
@@ -81,16 +82,6 @@ export function grantedRoots(): string[] {
 export function initPathScope(configRoot: string): void {
   storeFile = path.join(configRoot, 'granted-roots.json')
   roots.add(canon(configRoot))
-  // Auto-grant application process directory and default workspace
-  try {
-    const cwd = process.cwd()
-    if (cwd) {
-      roots.add(canon(cwd))
-      const ws = path.join(cwd, 'workspace')
-      roots.add(canon(ws))
-      try { fsSync.mkdirSync(ws, { recursive: true }) } catch (_) {}
-    }
-  } catch (_) {}
   try {
     const raw = fsSync.readFileSync(storeFile, 'utf-8')
     const saved = JSON.parse(raw)
@@ -102,6 +93,21 @@ export function initPathScope(configRoot: string): void {
   } catch (_) {
     // No store yet (first launch) or unreadable — start from configRoot only.
   }
+  // Auto-grant default projects directory (~/OvolveProjects)
+  try {
+    const defaultProjects = getDefaultProjectsDir()
+    roots.add(canon(defaultProjects))
+  } catch (_) {}
+  // Auto-grant application process directory and default workspace
+  try {
+    const cwd = process.cwd()
+    if (cwd) {
+      roots.add(canon(cwd))
+      const ws = path.join(cwd, 'workspace')
+      roots.add(canon(ws))
+      try { fsSync.mkdirSync(ws, { recursive: true }) } catch (_) {}
+    }
+  } catch (_) {}
 }
 
 function persist(): void {
@@ -174,16 +180,36 @@ export function grantWorkspacePaths(paths: unknown): string[] {
 }
 
 /**
+ * 获取或自动创建默认项目主目录（~/OvolveProjects，对标工业级 Agent 标准）。
+ * 保证用户在主页或未打开任何独立项目文件夹时，启动终端开箱可用。
+ */
+export function getDefaultProjectsDir(): string {
+  const home = os.homedir() || process.env.USERPROFILE || process.env.HOME || '.'
+  const defaultDir = path.resolve(home, 'OvolveProjects')
+  try {
+    fsSync.mkdirSync(defaultDir, { recursive: true })
+  } catch (_) {}
+  grantRoot(defaultDir)
+  return defaultDir
+}
+
+/**
  * Resolve the cwd for an interactive terminal session.
  *
- * Unlike file tools, a terminal must not fall back to `process.cwd()` when the
- * renderer passes `.` — that is almost always Electron's launch directory and
- * is outside granted roots. Require an explicit workspace path instead.
+ * If cwd is unspecified or implicit ("."), gracefully fall back to the default
+ * projects directory (~/OvolveProjects).
+ * Fail-soft: If the specified cwd is invalid, inaccessible or denied, fall back
+ * to the default projects directory instead of throwing an error banner.
  */
 export function resolveTerminalCwd(cwd: unknown, label = '工作目录'): string {
   const raw = typeof cwd === 'string' ? cwd.trim() : ''
   if (isImplicitCwd(raw)) {
-    throw new PathDeniedError(`${label}未设置：请先在侧边栏打开一个项目文件夹`)
+    return getDefaultProjectsDir()
   }
-  return scopedPath(raw, label)
+  try {
+    return scopedPath(raw, label)
+  } catch (err) {
+    console.warn(`[pathScope] resolveTerminalCwd failed for "${raw}", falling back to default projects dir:`, err)
+    return getDefaultProjectsDir()
+  }
 }

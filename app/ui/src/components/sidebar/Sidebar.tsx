@@ -4,7 +4,7 @@ import {
   Target, Settings,
   Plus, Search, Pin, PinOff, Pencil, Trash2, Check, X, MoreHorizontal,
   Folder, FolderOpen, ChevronRight, FolderPlus, GitBranch, GitFork, Copy,
-  ExternalLink, EyeOff, Timer, Bot, Blocks, BarChart3, Sparkles, Inbox,
+  ExternalLink, EyeOff, Timer, Zap, Bot, Blocks, BarChart3, Sparkles, Inbox,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
@@ -14,6 +14,7 @@ import { useGitStore } from '@store/gitStore'
 import { useAgentStore } from '@store/agentStore'
 import { useEvolutionStore } from '@store/evolutionStore'
 import { useApprovalsStore } from '@store/approvalsStore'
+import { useGlobalSearchStore } from '@store/globalSearchStore'
 import {
   useSessionListStore,
   groupByWorkspace,
@@ -33,28 +34,11 @@ import {
  *
  *  「能力」是一扇门后面四类东西：插件 / 技能 / MCP / 子 Agent。它们回答的是同一个问题
  *  （这玩意儿会啥），而且需要互相比较，所以合成一页带标签，而不是在侧边栏摊开四行。 */
-const NAV_GROUPS = [
-  {
-    title: 'Agent 能力',
-    items: [
-      { path: '/capabilities', key: 'capabilities', icon: Blocks },
-      { path: '/goals', key: 'goals', icon: Target },
-      { path: '/evolution', key: 'evolution', icon: Sparkles },
-    ],
-  },
-  {
-    title: '自动化与通讯',
-    items: [
-      { path: '/cron', key: 'cron', icon: Timer },
-      { path: '/bot', key: 'bot', icon: Bot },
-    ],
-  },
-  {
-    title: '数据与统计',
-    items: [
-      { path: '/usage', key: 'usage', icon: BarChart3 },
-    ],
-  },
+const NAV_ITEMS = [
+  { path: '/capabilities', key: 'capabilities', icon: Blocks },
+  { path: '/evolution', key: 'evolution', icon: Sparkles },
+  { path: '/automation', key: 'automation', icon: Zap },
+  { path: '/bot', key: 'bot', icon: Bot },
 ]
 
 
@@ -193,54 +177,51 @@ export default function Sidebar() {
           </button>
         </div>
 
-        <div className="relative">
+        {/* 搜索 (呼起多维全局搜索弹窗) */}
+        <button
+          type="button"
+          onClick={() => useGlobalSearchStore.getState().open()}
+          className="w-full group flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors duration-150 text-left cursor-pointer text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+        >
           <Search
-            size={13}
-            className="absolute left-2.5 inset-y-0 my-auto pointer-events-none text-muted-foreground/60"
+            size={14}
+            className="text-muted-foreground/70 group-hover:text-foreground/80 transition-colors"
           />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t('sidebar.searchPlaceholder')}
-            className="w-full pl-7 pr-2 py-1.5 rounded-lg bg-background border border-border/80 text-xs placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-foreground/20 transition-all shadow-none"
-          />
-        </div>
+          <span className="truncate">{t('sidebar.search', '搜索')}</span>
+          <span className="ml-auto text-[10px] font-mono text-muted-foreground/40 group-hover:text-muted-foreground/70 transition-colors">
+            Ctrl+K
+          </span>
+        </button>
 
-        {/* 导航项按类别分组 */}
-        {NAV_GROUPS.map((group) => (
-          <div key={group.title} className="space-y-0.5">
-            <div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground/70 tracking-wide select-none">
-              {group.title}
-            </div>
-            {group.items.map(({ path, key, icon: Icon }) => (
-              <NavLink
-                key={path}
-                to={path}
-                className={({ isActive }) =>
-                  cn(
-                    'group flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors duration-150',
-                    isActive
-                      ? 'bg-muted text-foreground font-semibold'
-                      : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                  )
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <Icon size={14} className={isActive ? 'text-foreground' : 'text-muted-foreground/70 group-hover:text-foreground/80 transition-colors'} />
-                    <span>{t(`sidebar.nav.${key}`)}</span>
-                    {key === 'evolution' && Math.max(evolutionCount, approvalsCount) > 0 && (
-                      <span className="ml-auto min-w-[18px] px-1.5 h-[18px] inline-flex items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[10px] font-semibold tabular-nums">
-                        {Math.max(evolutionCount, approvalsCount)}
-                      </span>
-                    )}
-                  </>
-                )}
-              </NavLink>
-            ))}
-          </div>
-        ))}
+        {/* 导航项 */}
+        <div className="space-y-0.5">
+          {NAV_ITEMS.map(({ path, key, icon: Icon }) => (
+            <NavLink
+              key={path}
+              to={path}
+              className={({ isActive }) =>
+                cn(
+                  'group flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors duration-150',
+                  isActive
+                    ? 'bg-muted text-foreground font-semibold'
+                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                )
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <Icon size={14} className={isActive ? 'text-foreground' : 'text-muted-foreground/70 group-hover:text-foreground/80 transition-colors'} />
+                  <span>{t(`sidebar.nav.${key}`)}</span>
+                  {key === 'evolution' && Math.max(evolutionCount, approvalsCount) > 0 && (
+                    <span className="ml-auto min-w-[18px] px-1.5 h-[18px] inline-flex items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[10px] font-semibold tabular-nums">
+                      {Math.max(evolutionCount, approvalsCount)}
+                    </span>
+                  )}
+                </>
+              )}
+            </NavLink>
+          ))}
+        </div>
       </nav>
 
       {/* Divider */}

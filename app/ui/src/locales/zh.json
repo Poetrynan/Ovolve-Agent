@@ -317,7 +317,8 @@
       "evolution": "自进化与习惯",
       "usage": "用量统计",
       "settings": "设置",
-      "approvals": "待确认审批"
+      "approvals": "待确认审批",
+      "automation": "自动化"
     },
     "switchToLight": "切换到明亮模式",
     "switchToDark": "切换到暗黑模式",
@@ -557,7 +558,8 @@
     "statusPaused": "○ 已暂停",
     "nextLabel": "下次：",
     "start": "启动",
-    "pause": "暂停"
+    "pause": "暂停",
+    "resume": "恢复"
   },
   "botPage": {
     "platforms": {
@@ -1593,5 +1595,9 @@
     "reasonExternalModified": "任务结束后被外部修改过",
     "reasonUnreadable": "当前文件读不出来",
     "reasonUnknown": "无法撤销"
+  },
+  "layout": {
+    "toggleBottomTerminal": "切换底部终端 (Ctrl+J)",
+    "toggleSidePanel": "切换右侧栏"
   }
 }

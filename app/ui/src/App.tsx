@@ -1,21 +1,21 @@
 import { useEffect, useState } from 'react'
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom'
 import ChatPage from '@pages/ChatPage'
-import GoalsPage from '@pages/GoalsPage'
+import AutomationPage from '@pages/AutomationPage'
 import SettingsPage from '@pages/SettingsPage'
-import CronPage from '@pages/CronPage'
 import BotPage from '@pages/BotPage'
 import CapabilitiesPage from '@pages/CapabilitiesPage'
 import EvolutionPage from '@pages/EvolutionPage'
-import ApprovalsPage from '@pages/ApprovalsPage'
-import UsagePage from '@pages/UsagePage'
 import Sidebar from '@components/sidebar/Sidebar'
 import WorkspaceShell from '@components/shell/WorkspaceShell'
 import { TooltipProvider } from '@components/ui/tooltip'
 import { Toaster } from '@components/ui/sonner'
+import { GlobalSearchDialog } from '@components/search/GlobalSearchDialog'
+import { useGlobalSearchStore } from '@store/globalSearchStore'
 import { useThemeStore } from '@store/themeStore'
 import { useAgentStore } from '@store/agentStore'
 import { useModelStore } from '@store/modelStore'
+import { useSidePanelStore } from '@store/sidePanelStore'
 import { startApprovalsPolling } from '@store/approvalsStore'
 // Side-effect import: creating the store on app boot pushes the persisted
 // closeToTray value to the Electron main process, so the window's close
@@ -33,6 +33,22 @@ function App() {
     useAgentStore.getState().connect()
     // 「演化裁决」的全局轮询：技能候选与演化提案不会主动通知前端，30s 一拉
     startApprovalsPolling()
+  }, [])
+
+  // Global shortcut: Ctrl+J (terminal drawer) & Ctrl+K (global search)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'j' || e.key === 'J')) {
+        e.preventDefault()
+        useSidePanelStore.getState().toggleBottomTerminal()
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault()
+        useGlobalSearchStore.getState().toggle()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
   }, [])
 
   // Apply theme class to document element
@@ -68,6 +84,7 @@ function App() {
     <TooltipProvider delayDuration={300}>
       <Toaster position="top-right" richColors />
       <HashRouter>
+        <GlobalSearchDialog />
         <WorkspaceShell
           sidebar={<Sidebar />}
           sidebarOpen={isSidebarOpen}
@@ -80,20 +97,13 @@ function App() {
                 onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
               />
             } />
-            <Route path="/goals" element={<GoalsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/settings/:section" element={<SettingsPage />} />
-            {/* First-class pages, NOT redirects into Settings.
-                These used to `Navigate` to /settings/xxx, which meant clicking
-                「定时任务」 in the sidebar threw the user into the settings
-                surface — full settings chrome, settings nav highlighted, and no
-                obvious way back. But 定时任务 / 技能 / 机器人 / 用量 are things
-                you return to repeatedly to *look at*, not knobs you set once;
-                burying them under Settings put recurring work behind a
-                configuration door. They are already standalone page components,
-                so they render directly here and remain reachable from inside
-                Settings as well for anyone who looks there first. */}
-            <Route path="/cron" element={<CronPage />} />
+            {/* 「自动化」 — Goals (目标) + Cron (定时任务) merged under one roof. */}
+            <Route path="/automation" element={<AutomationPage />} />
+            <Route path="/automation/:tab" element={<AutomationPage />} />
+            <Route path="/goals" element={<Navigate to="/automation/goals" replace />} />
+            <Route path="/cron" element={<Navigate to="/automation/cron" replace />} />
             <Route path="/bot" element={<BotPage />} />
             {/* 「能力」 — plugins / skills / MCP / subagents under one roof.
                 `/skills` is kept as an alias because the sidebar, slash
@@ -108,7 +118,7 @@ function App() {
             <Route path="/evolution" element={<EvolutionPage />} />
             <Route path="/approvals" element={<Navigate to="/evolution" replace />} />
 
-            <Route path="/usage" element={<UsagePage />} />
+            <Route path="/usage" element={<Navigate to="/settings/usage" replace />} />
             <Route path="*" element={<Navigate to="/chat" replace />} />
           </Routes>
         </WorkspaceShell>

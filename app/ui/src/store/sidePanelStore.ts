@@ -132,6 +132,14 @@ interface SidePanelState extends Persisted {
   activeEditor: ActiveEditorPayload | null
   /** Counter incremented when a panel requests to be explicitly revealed/expanded. */
   revealSignal: number
+  /** Whether the right side panel is expanded. Default true. */
+  isSidePanelOpen: boolean
+  setSidePanelOpen: (open: boolean) => void
+  toggleSidePanel: () => void
+  /** Whether the bottom terminal drawer is expanded. Default false. */
+  isBottomTerminalOpen: boolean
+  setBottomTerminalOpen: (open: boolean) => void
+  toggleBottomTerminal: () => void
   /** Switches session context in side panel, restoring session's editor/tabs or clearing them. */
   switchSession: (sessionId: string | null) => void
   /** Opens `id` if it isn't open yet, focuses it, and signals container to un-collapse. */
@@ -234,6 +242,12 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
   sessionPanels: {},
   activeEditor: null,
   revealSignal: 0,
+  isSidePanelOpen: true,
+  setSidePanelOpen: (open) => set({ isSidePanelOpen: open }),
+  toggleSidePanel: () => set((s) => ({ isSidePanelOpen: !s.isSidePanelOpen })),
+  isBottomTerminalOpen: false,
+  setBottomTerminalOpen: (open) => set({ isBottomTerminalOpen: open }),
+  toggleBottomTerminal: () => set((s) => ({ isBottomTerminalOpen: !s.isBottomTerminalOpen })),
 
   switchSession: (newSid) => {
     const { currentSessionId, sessionPanels, openTabs, activeTab, activeEditor } = get()
@@ -293,6 +307,7 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
       openTabs: next,
       activeTab: 'editor',
       revealSignal: revealSignal + 1,
+      isSidePanelOpen: true,
       sessionPanels: nextPanels,
     })
     persist({ openTabs: next, activeTab: 'editor' })
@@ -301,11 +316,12 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
   openAndRevealSidePanel: (id) => {
     if (id === 'terminal') {
       get().openTerminalTab()
-      set((s) => ({ revealSignal: s.revealSignal + 1 }))
+      set((s) => ({ revealSignal: s.revealSignal + 1, isSidePanelOpen: true }))
       return
     }
     if (id === 'sidechat') {
       get().openSideChatTab({ reuseExisting: true })
+      set({ isSidePanelOpen: true })
       return
     }
     const { openTabs, revealSignal, currentSessionId, sessionPanels, activeEditor } = get()
@@ -318,7 +334,7 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
         activeEditor,
       }
     }
-    set({ openTabs: next, activeTab: id, revealSignal: revealSignal + 1, sessionPanels: nextPanels })
+    set({ openTabs: next, activeTab: id, revealSignal: revealSignal + 1, isSidePanelOpen: true, sessionPanels: nextPanels })
     persist({ openTabs: next, activeTab: id })
   },
 
@@ -341,7 +357,7 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
         activeEditor,
       }
     }
-    set({ openTabs: next, activeTab: id, sessionPanels: nextPanels })
+    set({ openTabs: next, activeTab: id, isSidePanelOpen: true, sessionPanels: nextPanels })
     persist({ openTabs: next, activeTab: id })
   },
 
@@ -364,7 +380,7 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
         activeEditor,
       }
     }
-    set({ openTabs: next, activeTab: id, terminalNames: nextNames, revealSignal: revealSignal + 1, sessionPanels: nextPanels })
+    set({ openTabs: next, activeTab: id, terminalNames: nextNames, revealSignal: revealSignal + 1, isSidePanelOpen: true, sessionPanels: nextPanels })
     persist({ openTabs: next, activeTab: id })
   },
 
@@ -373,7 +389,7 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
     const { openTabs, activeTab, sideChatNames, revealSignal, currentSessionId, sessionPanels, activeEditor } = get()
     if (reuse) {
       if (activeTab && isSideChatTabId(activeTab) && openTabs.includes(activeTab)) {
-        set({ revealSignal: revealSignal + 1 })
+        set({ revealSignal: revealSignal + 1, isSidePanelOpen: true })
         return activeTab as `sidechat:${string}`
       }
       const existing = [...openTabs].reverse().find((t) => isSideChatTabId(t))
@@ -386,7 +402,7 @@ export const useSidePanelStore = create<SidePanelState>((set, get) => ({
             activeEditor,
           }
         }
-        set({ activeTab: existing, revealSignal: revealSignal + 1, sessionPanels: nextPanels })
+        set({ activeTab: existing, revealSignal: revealSignal + 1, isSidePanelOpen: true, sessionPanels: nextPanels })
         persist({ openTabs, activeTab: existing })
         return existing as `sidechat:${string}`
       }

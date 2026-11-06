@@ -2744,11 +2744,11 @@ export class WebSocketHandler {
 
   /** 源 2148–2184 `_handle_workspace_switch`：回合进行中一律拒绝（沙箱边界由工作区推导）。 */
   async _handle_workspace_switch(ws: unknown, payload: JsonLike): Promise<void> {
-    const path = py_strip_or(g(payload, "path"));
-    if (!py_truth(path)) {
+    if (payload === null || payload === undefined || !Object.prototype.hasOwnProperty.call(payload as any, "path")) {
       await this._send_error(ws, "workspace_switch needs a path");
       return;
     }
+    const path = py_strip_or(g(payload, "path"));
     if (this._turn_running(ws)) {
       await this._send_error(ws, "Can't switch workspace while a turn is running");
       return;
@@ -2760,7 +2760,7 @@ export class WebSocketHandler {
       return;
     }
     /* 源 2169–2181：登记目录（让用户在侧栏立刻看见）+ 应用该工作区的持久设置。 */
-    const resolved = py_or(py_getattr_or(router, "workspace", ""), "");
+    const resolved = py_or(py_getattr_or(router, "effective_workspace", ""), "");
     if (py_truth(resolved)) {
       try {
         router.storage.upsert_workspace(resolved, { touch_opened: true });
@@ -3076,17 +3076,20 @@ export class WebSocketHandler {
     await this._broadcast_turn_state(sid);
     await this._send_pending_questions(ws, sid);
     await this._send_session_list(ws);
+    await this._send_workspace_list(ws);
   }
 
   /** 源 2472–2477 `_handle_session_new`。 */
   async _handle_session_new(ws: unknown, payload: JsonLike): Promise<void> {
     const router = this._router_for(ws);
     const title = gd(payload, "title", "");
+    const hasWsArg = payload && Object.prototype.hasOwnProperty.call(payload as any, "workspace");
+    const wsArg = hasWsArg ? py_strip_or(g(payload, "workspace")) : undefined;
     /* 新增：`executionMode: "worktree"` 让这条对话在自己的一份项目副本里开工。
      * 源里没有这个模式；不带它的 `session_new` 与源逐字一致。 */
     const mode = py_strip(py_str(py_or(g(payload, "executionMode"), "")));
     if (mode !== "worktree") {
-      const result = router.new_session(title);
+      const result = router.new_session(title, wsArg !== undefined ? wsArg : null);
       if (!result.ok) {
         await this._send_error(ws, result.error);
         return;

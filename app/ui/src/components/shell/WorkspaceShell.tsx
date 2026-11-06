@@ -68,17 +68,20 @@ export default function WorkspaceShell({ sidebar, sidebarOpen, children }: Works
         <ResizablePanel
           panelRef={leftRef}
           id="shell-left"
-          defaultSize="15%"
+          defaultSize="16%"
           minSize="10%"
-          maxSize="30%"
+          maxSize="35%"
           collapsible
           collapsedSize={0}
-          className="border-r border-border/40 bg-sidebar/65 backdrop-blur-2xl shadow-xs data-[panel-collapsed=true]:border-r-0"
+          className="border-r border-border/40 bg-sidebar/65 backdrop-blur-2xl shadow-xs data-[panel-collapsed=true]:hidden"
         >
           {sidebar}
         </ResizablePanel>
 
-        <ResizableHandle className="hover:bg-primary/40 transition-colors opacity-40 hover:opacity-100" />
+        <ResizableHandle
+          className="hover:bg-primary/70 transition-colors data-[panel-collapsed=true]:hidden"
+          title="拖拽调整侧栏宽度 · 双击恢复默认"
+        />
 
         {/* Route content */}
         <ResizablePanel id="shell-main" defaultSize="85%" minSize="40%">

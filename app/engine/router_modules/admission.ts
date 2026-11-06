@@ -1565,10 +1565,18 @@ export class RouterAdmissionMixin {
      * ``_switch_and_reply`` now skips this call for a session whose turn is
      * still running — that router is already anchored where it needs to be.
      */
-    if (!sid || !this.storage.get_session(sid)) {
+    const row: any = sid ? this.storage.get_session(sid) : null;
+    if (!sid || !row) {
       return Result.failure(`Unknown session: ${sid}`);
     }
     this.session_id = sid;
+    const row_ws = String(dictGet(row, "workspace", "") ?? "").trim();
+    if (row_ws && row_ws !== "." && row_ws !== "./" && row_ws !== ".\\") {
+      this.workspace = row_ws;
+      this.workspace_selected = true;
+    } else {
+      this.workspace_selected = false;
+    }
     // A conversation that owns an isolated copy of its project must run IN
     // that copy; re-anchor before anything below reads `this.workspace`.
     this._adopt_worktree_workspace(sid);
@@ -1577,7 +1585,6 @@ export class RouterAdmissionMixin {
     // Keep the fold-card tag in sync with the session we now serve.
     try {
       this.compactor.session_id = sid;
-      const row: any = this.storage.get_session(sid);
       const parent = row ? dictGet(row, "parent_id", null) : null;
       if (parent) {
         const lineage_for_fork = ADMISSION_SEAMS.reviewPrefixCacheModule()[
@@ -1826,10 +1833,18 @@ export class RouterAdmissionMixin {
      * about file paths from the previous project while acting on this one —
      * which is how you get real, wrong edits.
      */
-    if (!path) {
-      return Result.failure("workspace path is required");
+    const raw = (path || "").trim();
+    if (!raw) {
+      // Explicitly switching to "no project" (不使用项目)
+      this.workspace_selected = false;
+      try {
+        this.storage.set_config("active_workspace", "");
+      } catch (e: any) {
+        console.log(`[router] persist active_workspace FAILED: ${excStr(e)}`);
+      }
+      return this.new_session("", "");
     }
-    const resolved = ADMISSION_SEAMS.abspath(ADMISSION_SEAMS.expanduser(path));
+    const resolved = ADMISSION_SEAMS.abspath(ADMISSION_SEAMS.expanduser(raw));
     if (!ADMISSION_SEAMS.isdir(resolved)) {
       return Result.failure(`Not a directory: ${resolved}`);
     }

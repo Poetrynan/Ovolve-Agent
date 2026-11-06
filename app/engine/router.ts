@@ -700,7 +700,8 @@ export class Router {
       // caller invented a fresh UUID.
       this.session_id = session_id;
       try {
-        if (!pyTruth(this.storage.get_session(session_id as string))) {
+        const existing_row = this.storage.get_session(session_id as string);
+        if (!pyTruth(existing_row)) {
           // `effective_workspace`, NOT `self.workspace`: the raw value
           // is the cwd fallback, and stamping it onto a session row is
           // what made a workspace called "app" (Ovolve's own launch
@@ -711,6 +712,14 @@ export class Router {
           // `workspace` 的同一槽位（storage 端口把 python 的 5 个位置/关键字
           // 参数铺成了 init.max_tokens 那样的位置序列，见 sessions.ts:32）。
           this.storage.create_session(session_id as string, "New chat", null, null, this.effective_workspace);
+        } else {
+          const row_ws = String(dictGet(existing_row as any, "workspace", "") ?? "").trim();
+          if (row_ws && row_ws !== "." && row_ws !== "./" && row_ws !== ".\\") {
+            this.workspace = row_ws;
+            this.workspace_selected = true;
+          } else {
+            this.workspace_selected = false;
+          }
         }
       } catch (exc) {
         ROUTER_SEAMS.print_(`[Router] create_session(${session_id}) failed: ${excStr(exc)}`);
@@ -737,9 +746,16 @@ export class Router {
         // python 的 `existing[0]["id"]` 是下标：缺键抛 KeyError，构造期直接失败，
         // 读回 undefined 会让会话挂到一个 "undefined" id 上。
         this.session_id = pySub((existing as any[])[0], "id");
+        const row_ws = String(dictGet((existing as any[])[0] as any, "workspace", "") ?? "").trim();
+        if (row_ws && row_ws !== "." && row_ws !== "./" && row_ws !== ".\\") {
+          this.workspace = row_ws;
+          this.workspace_selected = true;
+        } else {
+          this.workspace_selected = false;
+        }
       } else {
         this.session_id = ROUTER_SEAMS.uuid4();
-        this.storage.create_session(this.session_id, "New chat");
+        this.storage.create_session(this.session_id, "New chat", null, null, this.effective_workspace);
       }
     }
     this.bus = ROUTER_SEAMS.get_event_bus();

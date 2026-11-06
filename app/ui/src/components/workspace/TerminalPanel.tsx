@@ -1,22 +1,17 @@
 // src/components/workspace/TerminalPanel.tsx
-// Interactive terminal (xterm + node-pty). 业界主流方案相同的架构。
+// Interactive terminal drawer matching Xiaomi MiMo Code (Tabs, Mismatch Banner, auto PTY).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { TerminalSquare, RefreshCw, Trash2, Radio, FolderOpen } from 'lucide-react'
+import { TerminalSquare, Plus, X } from 'lucide-react'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { cn } from '@/lib/utils'
 import { useSessionListStore } from '@store/sessionListStore'
 import { useTerminalStore } from '@store/terminalStore'
-import { Button } from '@components/ui/button'
-import { PanelHeader } from './PanelHeader'
 
 /**
- * 从主题 CSS 变量读终端配色。令牌在 index.css 里是 HSL 分量格式
- * （如 `210 20% 98%`），需要包成 `hsl(...)`；选区用主色叠 30% 透明度。
- * 从面板容器上取计算样式——.dark 类挂在祖先上时变量会级联下来，
- * 深浅主题自动跟随，不再写死 #09090b 纯黑跟浅色主题打架。
+ * Read terminal theme tokens from CSS variables.
  */
 function readTerminalTheme(el: Element | null): ITheme {
   const css = getComputedStyle(el ?? document.body)
@@ -33,82 +28,57 @@ function readTerminalTheme(el: Element | null): ITheme {
   }
 }
 
-export function TerminalPanel({ sessionId: sessionIdProp, active = true }: { sessionId?: string; active?: boolean }) {
+interface TerminalTabItem {
+  id: string
+  title: string
+  cwd: string
+  dismissedMismatch?: boolean
+}
+
+/**
+ * Individual terminal tab session view (xterm + PTY bridge).
+ */
+function TerminalSessionView({
+  sessionId,
+  initialCwd,
+  active,
+  onCwdResolved,
+}: {
+  sessionId: string
+  initialCwd?: string
+  active: boolean
+  onCwdResolved: (cwd: string) => void
+}) {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
-  const [ready, setReady] = useState(false)
-  const [ptyAvailable, setPtyAvailable] = useState(true)
   const [error, setError] = useState<string | null>(null)
-
-  // hook 必须无条件调用：是否用 prop 里的 sessionId 在下面决定
-  const storeSessionId = useTerminalStore((s) => s.sessionId)
-  const sessionId = sessionIdProp || storeSessionId
-  const mirrorAgent = useTerminalStore((s) => s.mirrorAgent)
-  const setMirrorAgent = useTerminalStore((s) => s.setMirrorAgent)
-  const setWorkspaceCwd = useTerminalStore((s) => s.setWorkspaceCwd)
-
-  const workspaceRoot = useSessionListStore((s) => s.activeWorkspace)
-  const switchWorkspace = useSessionListStore((s) => s.switchWorkspace)
-
-  // xterm 只能在"至少可见过一次"的容器里 open。常驻挂载后面板可能在后台
-  // 先挂载（重启恢复的 tab、打开后切走），display:none 下 xterm 的字符
-  // 测量为 0，渲染器初始化失败——之后无论怎么切回来都是纯黑。
-  // 所以：PTY 创建与 xterm 初始化都等首次激活；再次激活时强制 fit+重绘。
   const [everActive, setEverActive] = useState(active)
+  const onCwdResolvedRef = useRef(onCwdResolved)
+  onCwdResolvedRef.current = onCwdResolved
+  const initialCwdRef = useRef(initialCwd)
+  initialCwdRef.current = initialCwd
+
   useEffect(() => {
     if (active) setEverActive(true)
   }, [active])
-
-  const boot = useCallback(async (cwdOverride?: string) => {
-    const api = window.electronAPI
-    if (!api?.isElectron) {
-      setError(t('terminal.webOnly'))
-      return
-    }
-    const cwd = (cwdOverride || workspaceRoot || '').trim()
-    if (!cwd) {
-      setReady(false)
-      setError(null)
-      return
-    }
-    const created = await api.invoke('terminal:create', cwd, sessionId) as {
-      ok?: boolean
-      pty?: boolean
-      error?: string
-    }
-    if (!created?.ok) {
-      setReady(false)
-      setError(created?.error || t('terminal.spawnFailed'))
-      return
-    }
-    setPtyAvailable(created.pty !== false)
-    setWorkspaceCwd(cwd)
-    setError(null)
-    setReady(true)
-  }, [sessionId, setWorkspaceCwd, t, workspaceRoot])
-
-  const pickWorkspace = useCallback(async () => {
-    const api = window.electronAPI
-    if (!api?.isElectron) return
-    const dir = await api.invoke('file:pickDirectory') as string | null
-    if (!dir) return
-    switchWorkspace(dir)
-    await boot(dir)
-  }, [boot, switchWorkspace])
 
   useEffect(() => {
     const api = window.electronAPI
     if (!api?.isElectron || !everActive || !containerRef.current) return
 
+    let disposed = false
+
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 12,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       theme: readTerminalTheme(containerRef.current),
       scrollback: 5000,
+      convertEol: true,
     })
+    term.onBell(() => { /* mute */ })
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(containerRef.current)
@@ -122,48 +92,57 @@ export function TerminalPanel({ sessionId: sessionIdProp, active = true }: { ses
     term.onData(onData)
 
     const unsub = api.on('terminal:data', (payload: { sessionId?: string; data?: string }) => {
-      if (payload?.sessionId !== sessionId || !payload.data) return
+      if (disposed || payload?.sessionId !== sessionId || !payload.data) return
       term.write(payload.data)
     })
 
     const ro = new ResizeObserver(() => {
+      if (disposed) return
       try {
         fit.fit()
         const dims = fit.proposeDimensions()
-        if (dims) {
+        if (dims && dims.cols > 0 && dims.rows > 0) {
           void api.invoke('terminal:resize', sessionId, dims.cols, dims.rows)
         }
       } catch { /* ignore */ }
     })
     ro.observe(containerRef.current)
 
+    // Boot terminal session
+    const cwd = (initialCwdRef.current || '').trim()
+    void api.invoke('terminal:create', cwd, sessionId).then((created: any) => {
+      if (disposed) return
+      if (!created?.ok) {
+        setError(created?.error || t('terminal.spawnFailed', '终端启动失败'))
+        return
+      }
+      if (created.history) {
+        term.write(created.history)
+      }
+      if (created.cwd) {
+        onCwdResolvedRef.current(created.cwd)
+        useTerminalStore.getState().setWorkspaceCwd(created.cwd)
+      }
+      setError(null)
+      requestAnimationFrame(() => {
+        try {
+          fit.fit()
+          term.focus()
+        } catch { /* ignore */ }
+      })
+    })
+
     return () => {
+      disposed = true
       unsub()
       ro.disconnect()
       term.dispose()
       termRef.current = null
       fitRef.current = null
-      // 只销毁本 tab 自己的会话。此前调的是 terminalStore.destroySession()，
-      // 那个销毁的是遗留全局会话（ovolve-user-terminal），跟这个 tab 无关。
-      // 正常关闭路径上 sidePanelStore.closeTab 已发过 terminal:destroy，
-      // 这里兜底重复销毁一次（主进程对未知会话幂等处理）。
-      void api.invoke('terminal:destroy', sessionId).catch(() => {})
     }
-  }, [sessionId, everActive])
+  }, [sessionId, everActive, t])
 
-  useEffect(() => {
-    if (!everActive) return
-    if (!workspaceRoot) {
-      setReady(false)
-      setError(null)
-      return
-    }
-    void boot()
-  }, [workspaceRoot, boot, everActive])
-
-  // 常驻挂载下面板用 display 切换显隐：切回激活时强制重算尺寸并重绘，
-  // 再聚焦输入区（VS Code 终端同款行为）。顺带重读一次主题——用户切了
-  // 深浅色后，画布配色跟随，不必重开 tab。
+  // Resize and refocus when becoming active
   useEffect(() => {
     if (!active) return
     const id = window.setTimeout(() => {
@@ -180,91 +159,209 @@ export function TerminalPanel({ sessionId: sessionIdProp, active = true }: { ses
     return () => window.clearTimeout(id)
   }, [active])
 
-  if (!window.electronAPI?.isElectron) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
-        <TerminalSquare className="h-8 w-8 opacity-40" />
-        <p>{t('terminal.webOnly')}</p>
-      </div>
-    )
-  }
-
   return (
-    // 面板底色走主题画布色。此前写死 bg-zinc-950 纯黑，浅色主题下整个
-    // 面板与"未打开工作区"卡片、头部栏全部被黑色吞掉。
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <PanelHeader icon={TerminalSquare} iconClassName="text-emerald-500" title={t('terminal.title')}>
-        {!ptyAvailable && (
-          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600">
-            {t('terminal.fallbackMode')}
-          </span>
-        )}
-        <button
-          type="button"
-          title={t('terminal.mirrorAgentHint')}
-          onClick={() => setMirrorAgent(!mirrorAgent)}
-          className={cn(
-            'inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] transition-colors',
-            mirrorAgent
-              ? 'bg-primary/15 text-primary'
-              : 'text-muted-foreground hover:bg-foreground/5',
-          )}
-        >
-          <Radio size={11} />
-          {t('terminal.mirrorAgent')}
-        </button>
-        <button
-          type="button"
-          title={t('terminal.reconnect')}
-          onClick={() => { void boot() }}
-          className="rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-        >
-          <RefreshCw size={13} />
-        </button>
-        <button
-          type="button"
-          title={t('terminal.clear')}
-          onClick={() => termRef.current?.clear()}
-          className="rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-        >
-          <Trash2 size={13} />
-        </button>
-      </PanelHeader>
-
+    <div className="relative h-full w-full flex flex-col">
       {error && (
         <div className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
           {error}
         </div>
       )}
+      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden p-1" />
+    </div>
+  )
+}
 
-      {!workspaceRoot && !ready && !error && (
-        <div className="flex flex-1 flex-col items-center justify-center px-4 py-8 text-center">
-          <div className="w-full max-w-[320px] space-y-3 rounded-2xl border border-dashed border-border/60 bg-muted/20 px-4 py-5 shadow-2xs">
-            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-border/40 bg-muted/60 text-muted-foreground">
-              <TerminalSquare size={20} />
-            </div>
-            <div className="space-y-1">
-              <h4 className="text-xs font-bold text-foreground">{t('terminal.noWorkspaceTitle')}</h4>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                {t('terminal.noWorkspaceHint')}
-              </p>
-            </div>
-            <Button
-              size="sm"
-              onClick={() => { void pickWorkspace() }}
-              className="h-9 w-full gap-1.5 rounded-xl bg-foreground text-xs font-semibold text-background shadow-xs hover:bg-foreground/90"
+export function TerminalPanel({
+  sessionId: initialSessionId,
+  active = true,
+  onClose,
+}: {
+  sessionId?: string
+  active?: boolean
+  onClose?: () => void
+}) {
+  const { t } = useTranslation()
+  const workspaceRoot = useSessionListStore((s) => s.activeWorkspace)
+
+  const [tabs, setTabs] = useState<TerminalTabItem[]>(() => [
+    {
+      id: initialSessionId || 'ovolve-terminal-1',
+      title: '终端',
+      cwd: workspaceRoot || '',
+      dismissedMismatch: false,
+    },
+  ])
+  const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id)
+
+  const addTab = useCallback((targetCwd?: string) => {
+    const newId = `ovolve-term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const nextNum = tabs.length + 1
+    const newTab: TerminalTabItem = {
+      id: newId,
+      title: tabs.length === 0 ? '终端' : `终端 ${nextNum}`,
+      cwd: (targetCwd || workspaceRoot || '').trim(),
+      dismissedMismatch: false,
+    }
+    setTabs((prev) => [...prev, newTab])
+    setActiveTabId(newId)
+  }, [tabs.length, workspaceRoot])
+
+  const closeTab = useCallback((tabId: string) => {
+    void window.electronAPI?.invoke('terminal:destroy', tabId)
+    setTabs((prev) => {
+      const next = prev.filter((t) => t.id !== tabId)
+      if (next.length === 0) {
+        if (onClose) onClose()
+        return [
+          {
+            id: `ovolve-terminal-${Date.now()}`,
+            title: '终端',
+            cwd: workspaceRoot || '',
+            dismissedMismatch: false,
+          },
+        ]
+      }
+      return next
+    })
+    if (activeTabId === tabId) {
+      const idx = tabs.findIndex((t) => t.id === tabId)
+      const nextTab = tabs[idx + 1] || tabs[idx - 1]
+      if (nextTab) {
+        setActiveTabId(nextTab.id)
+      }
+    }
+  }, [activeTabId, onClose, tabs, workspaceRoot])
+
+  const dismissMismatch = useCallback((tabId: string) => {
+    setTabs((prev) =>
+      prev.map((t) => (t.id === tabId ? { ...t, dismissedMismatch: true } : t))
+    )
+  }, [])
+
+  const updateTabCwd = useCallback((tabId: string, resolvedCwd: string) => {
+    setTabs((prev) =>
+      prev.map((t) => (t.id === tabId ? { ...t, cwd: resolvedCwd } : t))
+    )
+  }, [])
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0]
+
+  // Path normalization for comparison
+  const norm = (p?: string | null) => (p || '').trim().replace(/[\\/]+$/, '').toLowerCase()
+  const isMismatch = Boolean(
+    workspaceRoot &&
+    activeTab?.cwd &&
+    !activeTab.dismissedMismatch &&
+    norm(activeTab.cwd) !== norm(workspaceRoot)
+  )
+
+  if (!window.electronAPI?.isElectron) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
+        <TerminalSquare className="h-8 w-8 opacity-40" />
+        <p>{t('terminal.webOnly', '终端仅在客户端中可用')}</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      {/* Top Header Bar: MiMo Code Tab Bar */}
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/40 px-3 bg-muted/15 select-none">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
+          {tabs.map((tab) => {
+            const isActive = tab.id === activeTabId
+            return (
+              <div
+                key={tab.id}
+                onClick={() => setActiveTabId(tab.id)}
+                className={cn(
+                  'group flex h-7 items-center gap-2 rounded-xl px-2.5 text-xs font-medium cursor-pointer transition-all border select-none',
+                  isActive
+                    ? 'bg-card text-foreground border-border/70 shadow-2xs'
+                    : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40'
+                )}
+              >
+                <span>{tab.title}</span>
+                <button
+                  type="button"
+                  title="关闭终端"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    closeTab(tab.id)
+                  }}
+                  className="rounded p-0.5 text-muted-foreground/60 hover:bg-foreground/10 hover:text-foreground transition-colors"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )
+          })}
+          <button
+            type="button"
+            title="新建终端"
+            onClick={() => addTab()}
+            className="flex size-7 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted/40 hover:text-foreground transition-colors"
+          >
+            <Plus size={14} />
+          </button>
+        </div>
+
+        {/* Right close panel button */}
+        <div className="flex items-center gap-1">
+          {onClose && (
+            <button
+              type="button"
+              title={t('common.close', '关闭')}
+              onClick={onClose}
+              className="flex size-7 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted/40 hover:text-foreground transition-colors"
             >
-              <FolderOpen size={13} />
-              <span>{t('terminal.pickWorkspace')}</span>
-            </Button>
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Workspace Mismatch Notification Banner (MiMo Code replica) */}
+      {isMismatch && (
+        <div className="mx-3 mt-2 mb-1 flex items-center justify-between rounded-xl border border-border/60 bg-muted/30 px-3.5 py-2 text-xs text-foreground/90 backdrop-blur-md shadow-2xs shrink-0 animate-in fade-in duration-200">
+          <span>该终端的工作目录与当前会话的工作区不一致</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => dismissMismatch(activeTab.id)}
+              className="px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+            >
+              忽略
+            </button>
+            <button
+              type="button"
+              onClick={() => addTab(workspaceRoot)}
+              className="rounded-lg bg-foreground px-3 py-1 text-xs font-semibold text-background transition-colors hover:bg-foreground/90 shadow-xs"
+            >
+              新建终端
+            </button>
           </div>
         </div>
       )}
 
-      <div
-        ref={containerRef}
-        className={cn('min-h-0 flex-1 overflow-hidden p-1', !workspaceRoot && !ready && 'hidden')}
-      />
+      {/* Terminal Viewport */}
+      <div className="relative flex-1 min-h-0 overflow-hidden">
+        {tabs.map((tab) => (
+          <div
+            key={tab.id}
+            className="h-full w-full"
+            style={{ display: activeTabId === tab.id ? 'block' : 'none' }}
+          >
+            <TerminalSessionView
+              sessionId={tab.id}
+              initialCwd={tab.cwd}
+              active={active && activeTabId === tab.id}
+              onCwdResolved={(resolvedCwd) => updateTabCwd(tab.id, resolvedCwd)}
+            />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

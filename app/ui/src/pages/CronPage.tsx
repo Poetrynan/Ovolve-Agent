@@ -91,7 +91,13 @@ const FREQUENCIES = [
   { id: 'interval30', labelKey: 'cronPage.freq.every30min', defaultTime: '' },
 ]
 
-export default function CronPage() {
+export default function CronPage({
+  embedded = false,
+  openCreateTrigger,
+}: {
+  embedded?: boolean
+  openCreateTrigger?: number
+} = {}) {
   const { t } = useTranslation()
   const { crons, fetchCrons, createCron, updateCron, deleteCron } = useCronStore()
   const [createOpen, setCreateOpen] = useState(false)
@@ -172,8 +178,11 @@ export default function CronPage() {
   const currentCronInfo = parseCronExpression(newExpr)
 
   return (
-    <div className="container mx-auto py-8 px-4 max-w-5xl space-y-6 animate-fade-in">
+    <div className={cn(
+      embedded ? 'space-y-6 animate-fade-in' : 'container mx-auto py-8 px-4 max-w-5xl space-y-6 animate-fade-in'
+    )}>
       {/* Standard Header & Integrated Ribbon */}
+      {!embedded && (
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-border/40">
         <div>
           <div className="flex items-center gap-2.5">
@@ -217,6 +226,7 @@ export default function CronPage() {
           </Button>
         </div>
       </div>
+      )}
 
       {/* Cron List — Clean & Full Space */}
       <div className="space-y-3.5">

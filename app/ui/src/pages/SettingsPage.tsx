@@ -4,7 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import {
   Palette, Bot, Shield, Brain, MessageSquare,
   Settings2, Check, Loader2, Bell, FolderGit2,
-  MonitorDown, Trash2, Gauge, EyeOff, Terminal, ShieldCheck, Layers,
+  MonitorDown, Trash2, Gauge, EyeOff, Terminal, ShieldCheck, Layers, BarChart3,
 } from 'lucide-react'
 import { API_BASE, apiFetch } from '@lib/api'
 import { cn } from '@/lib/utils'
@@ -30,6 +30,7 @@ import { HooksSettings } from '@components/settings/HooksSettings'
 import { WorktreeSettings } from '@components/settings/WorktreeSettings'
 import { SandboxProtectionStatus } from '@components/settings/SandboxProtectionStatus'
 import { SegmentedControl } from '@components/ui/SegmentedControl'
+import UsagePage from '@pages/UsagePage'
 
 
 
@@ -73,7 +74,7 @@ const RULE_SCOPE_LABEL: Record<string, string> = {
 
 type SectionId =
   | 'general' | 'guide' | 'models' | 'permissions' | 'privacy'
-  | 'behavior' | 'memory' | 'context' | 'hooks' | 'worktree'
+  | 'behavior' | 'memory' | 'context' | 'hooks' | 'worktree' | 'usage'
 
 /** Feature pages that MOVED out of Settings to their own top-level routes.
  *  A stale `/settings/skills` link (bookmark, old nudge) should land on the
@@ -81,9 +82,9 @@ type SectionId =
 const MOVED_TO_TOPLEVEL: Record<string, string> = {
   skills: '/capabilities/skills',
   mcp: '/capabilities/mcp',
-  cron: '/cron',
+  cron: '/automation/cron',
+  goals: '/automation/goals',
   bot: '/bot',
-  usage: '/usage',
 }
 
 /**
@@ -387,7 +388,7 @@ function PermissionsOverviewGroup() {
   )
 }
 
-const ALL_SECTIONS = ['general', 'models', 'permissions', 'privacy', 'behavior', 'memory', 'context', 'hooks', 'worktree']
+const ALL_SECTIONS = ['general', 'models', 'permissions', 'privacy', 'behavior', 'memory', 'context', 'hooks', 'worktree', 'usage']
 
 /**
  * 搜索与出站（Handoff 后续批）：工具内置 HTTP 请求（搜索/网页抓取）的
@@ -540,6 +541,12 @@ function OutboundSettingsGroup() {
     ],
   },
   {
+    labelKey: 'settingsPage.groups.data',
+    items: [
+      { id: 'usage', labelKey: 'settingsPage.tabs.usage', icon: BarChart3 },
+    ],
+  },
+  {
     // Hooks is infrastructure, not a sub-feature of "agent behaviour" —
     // first-class peers keep it on its own the way the major clients do.
     labelKey: 'settingsPage.groups.extensions',
@@ -655,7 +662,13 @@ export default function SettingsPage() {
   // A stale `/settings/skills` (bookmark, old link) must land on the real page.
   useEffect(() => {
     const moved = section ? MOVED_TO_TOPLEVEL[section] : undefined
-    if (moved) navigate(moved, { replace: true })
+    if (moved) {
+      navigate(moved, { replace: true })
+      return
+    }
+    if (section && ALL_SECTIONS.includes(section)) {
+      setActive(section as SectionId)
+    }
   }, [section, navigate])
 
   useEffect(() => {
@@ -900,7 +913,7 @@ export default function SettingsPage() {
       <SettingsNav groups={NAV_GROUPS} active={active} onSelect={(id) => selectSection(id as SectionId)} />
 
       <div className="flex-1 min-w-0">
-        <div className="max-w-4xl mx-auto px-6 sm:px-10 py-8 space-y-8 animate-fade-in">
+        <div className={cn('mx-auto px-6 sm:px-10 py-8 space-y-8 animate-fade-in', active === 'usage' ? 'max-w-6xl' : 'max-w-4xl')}>
           {active === 'general' && (
             <SettingSection title={t('settingsPage.tabs.general')} description={t('settingsPage.appearanceDesc')}>
               <SettingGroup>
@@ -1440,6 +1453,8 @@ export default function SettingsPage() {
               <WorktreeSettings />
             </SettingSection>
           )}
+
+          {active === 'usage' && <UsagePage embedded />}
         </div>
       </div>
     </div>
