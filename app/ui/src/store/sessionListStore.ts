@@ -96,7 +96,7 @@ export interface WorkspaceSummary {
  * and the work would silently go unreviewed — which is the exact failure this
  * indicator exists to prevent.
  */
-export type SessionActivity = 'working' | 'done' | 'failed'
+export type SessionActivity = 'working' | 'tool_executing' | 'waiting_approval' | 'subagent_active' | 'done' | 'failed'
 
 interface SessionListState {
   sessions: SessionSummary[]
@@ -122,6 +122,7 @@ interface SessionListState {
   toggleCollapsed: (ws: string) => void
   /** Mark a session as having a turn in flight. */
   markWorking: (sessionId: string) => void
+  markActivity: (sessionId: string, state: SessionActivity) => void
   /** Mark a session's turn as settled. Sticky until the user opens it. */
   markSettled: (sessionId: string, ok: boolean) => void
   /** Drop the badge — called when the user actually looks at the session. */
@@ -182,6 +183,10 @@ export const useSessionListStore = create<SessionListState>((set, get) => ({
   markWorking: (sessionId) => {
     if (!sessionId) return
     set((s) => ({ activity: { ...s.activity, [sessionId]: 'working' } }))
+  },
+  markActivity: (sessionId, state) => {
+    if (!sessionId) return
+    set((s) => ({ activity: { ...s.activity, [sessionId]: state } }))
   },
   markSettled: (sessionId, ok) => {
     if (!sessionId) return

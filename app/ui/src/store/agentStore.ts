@@ -996,6 +996,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             notifyTurnDone(eventSid, ok, title)
           } else if (data.type === 'error') {
             useSessionListStore.getState().markSettled(eventSid, false)
+          } else if (data.type === 'pending_questions') {
+            useSessionListStore.getState().markActivity(eventSid, 'waiting_approval')
+          } else if (data.type === 'turn_state' && (data.payload as any)?.status === 'waiting_user') {
+            useSessionListStore.getState().markActivity(eventSid, 'waiting_approval')
+          } else if (data.type === 'tool_call' || data.type === 'tool_call_delta' || data.type === 'tool_output_delta') {
+            useSessionListStore.getState().markActivity(eventSid, 'tool_executing')
+          } else if (data.type === 'subagent_state' || data.type === 'subagent_activity') {
+            useSessionListStore.getState().markActivity(eventSid, 'subagent_active')
           } else if (BACKGROUND_WORKING_EVENTS.has(data.type)) {
             // Any frame that means "a turn is producing output" keeps the sidebar
             // dot breathing. Scoping this to `agent_phase`/`task_started` alone

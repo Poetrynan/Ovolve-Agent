@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import {
-  Target, Settings,
+  Target, Settings, ShieldAlert,
   Plus, Search, Pin, PinOff, Pencil, Trash2, Check, X, MoreHorizontal,
   Folder, FolderOpen, ChevronRight, FolderPlus, GitBranch, GitFork, Copy,
   ExternalLink, EyeOff, Timer, Zap, Bot, Blocks, BarChart3, Sparkles, Inbox,
@@ -569,9 +569,50 @@ interface SessionRowProps {
 function ActivityDot({ state }: { state?: SessionActivity }) {
   if (!state) return null
 
+  if (state === 'tool_executing') {
+    return (
+      <span
+        className="shrink-0 inline-flex items-center justify-center px-1 py-0.2 rounded bg-muted/90 font-mono text-[9px] font-bold text-foreground border border-border/80 shadow-2xs mr-1 animate-pulse"
+        title="正在执行工具/命令 (Antigravity 终端状态)"
+        aria-label="终端工具执行中"
+      >
+        &gt;_
+      </span>
+    )
+  }
+
+  if (state === 'waiting_approval') {
+    return (
+      <span
+        className="shrink-0 inline-flex items-center justify-center p-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-500 mr-1 animate-pulse"
+        title="等待授权确认…"
+        aria-label="等待授权确认"
+      >
+        <ShieldAlert size={10} />
+      </span>
+    )
+  }
+
+  if (state === 'subagent_active') {
+    return (
+      <span
+        className="shrink-0 inline-flex items-center justify-center p-0.5 mr-1"
+        title="子 Agent 协同运行中…"
+        aria-label="子 Agent 协同运行中"
+      >
+        <span className="grid grid-cols-2 gap-0.5 w-2.5 h-2.5">
+          <span className="w-1 h-1 rounded-full bg-primary animate-ping" />
+          <span className="w-1 h-1 rounded-full bg-primary/70" />
+          <span className="w-1 h-1 rounded-full bg-primary/70" />
+          <span className="w-1 h-1 rounded-full bg-primary animate-pulse" />
+        </span>
+      </span>
+    )
+  }
+
   if (state === 'working') {
     return (
-      <span className="relative shrink-0 flex h-2 w-2" title="AI 正在处理…" aria-label="AI 正在处理">
+      <span className="relative shrink-0 flex h-2 w-2 mr-1" title="AI 正在处理…" aria-label="AI 正在处理">
         <span className="absolute inline-flex h-full w-full rounded-full bg-primary/60 animate-ping" />
         <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
       </span>
@@ -582,7 +623,7 @@ function ActivityDot({ state }: { state?: SessionActivity }) {
   return (
     <span
       className={cn(
-        'shrink-0 h-2 w-2 rounded-full',
+        'shrink-0 h-2 w-2 rounded-full mr-1',
         done ? 'bg-success' : 'bg-destructive',
       )}
       title={done ? '已完成，等待验收' : '执行失败'}
@@ -595,8 +636,24 @@ function SessionRow({ session, active, onSwitch, onRename, onDelete, onTogglePin
   const { t } = useTranslation()
   const rawActivity = useSessionListStore((s) => s.activity[session.id])
   const isAgentWorking = useAgentStore((s) => s.sessionId === session.id && s.isWorking)
-  // For the active session, only show working dot if a turn is actively generating right now; never leave stale unread dots
-  const activity = active ? (isAgentWorking ? 'working' : undefined) : rawActivity
+  const isToolRunning = useAgentStore(
+    (s) => s.sessionId === session.id && s.toolCalls.some((tc) => tc.status === 'running' || tc.status === 'pending')
+  )
+  const isWaitingApproval = useAgentStore(
+    (s) => s.sessionId === session.id && s.toolCalls.some((tc) => tc.status === 'needs_confirmation' || tc.status === 'needs_input')
+  )
+  const isSubagentRunning = useAgentStore(
+    (s) => s.sessionId === session.id && s.subagents.some((sa) => sa.status === 'running')
+  )
+
+  let activeActivity: SessionActivity | undefined = undefined
+  if (active) {
+    if (isWaitingApproval) activeActivity = 'waiting_approval'
+    else if (isToolRunning) activeActivity = 'tool_executing'
+    else if (isSubagentRunning) activeActivity = 'subagent_active'
+    else if (isAgentWorking) activeActivity = 'working'
+  }
+  const activity = active ? activeActivity : rawActivity
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(session.title || '')
   const inputRef = useRef<HTMLInputElement>(null)
