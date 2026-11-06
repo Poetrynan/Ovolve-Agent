@@ -308,30 +308,92 @@ export function FileBody({ toolCall }: { toolCall: ToolCall }) {
 
 // ── Search ──────────────────────────────────────────────────────────────────
 
-interface Hit { title: string; url: string }
+export interface SearchHit {
+  no?: number
+  title: string
+  url: string
+  domain?: string
+  snippet?: string
+}
 
-/** Best-effort extraction of {title, url} pairs from whatever the tool returned. */
-function extractHits(result: unknown): Hit[] {
+/** 智能提取检索结果项：支持 XML 结构化标签、Markdown 列表与原始链接降级解析。 */
+export function extractHits(result: unknown): SearchHit[] {
   if (result == null) return []
   if (Array.isArray(result)) {
     return result
-      .map((r: any) => ({
-        title: String(r?.title ?? r?.name ?? r?.url ?? ''),
-        url: String(r?.url ?? r?.link ?? ''),
-      }))
+      .map((r: any) => {
+        const url = String(r?.url ?? r?.link ?? '')
+        let domain = ''
+        try { domain = new URL(url).hostname.replace(/^www\./, '') } catch {}
+        return {
+          no: typeof r?.no === 'number' ? r.no : undefined,
+          title: String(r?.title ?? r?.name ?? r?.url ?? ''),
+          url,
+          domain,
+          snippet: r?.snippet ? String(r.snippet) : undefined,
+        }
+      })
       .filter((h) => h.url)
-      .slice(0, 8)
+      .slice(0, 10)
   }
+
   const text = String(result)
-  const urls = text.match(/https?:\/\/[^\s)"'<>\]]+/g) || []
+  const hits: SearchHit[] = []
+
+  // 1. 优先解析标准结构化 XML 结果 (<web_search_result no="N">...)
+  const xmlBlockRegex = /<web_search_result\s+no="(\d+)">([\s\S]*?)<\/web_search_result>/gi
+  let match: RegExpExecArray | null
+  while ((match = xmlBlockRegex.exec(text)) !== null) {
+    const no = parseInt(match[1], 10)
+    const blockContent = match[2]
+    const linkMatch = /<website_link>([\s\S]*?)<\/website_link>/i.exec(blockContent)
+    const titleMatch = /<website_title>([\s\S]*?)<\/website_title>/i.exec(blockContent)
+    const snippetMatch = /<snippet>([\s\S]*?)<\/snippet>/i.exec(blockContent)
+
+    if (linkMatch && linkMatch[1]) {
+      const url = linkMatch[1].trim()
+      let domain = ''
+      try { domain = new URL(url).hostname.replace(/^www\./, '') } catch {}
+      hits.push({
+        no,
+        title: titleMatch ? titleMatch[1].trim() : url,
+        url,
+        domain,
+        snippet: snippetMatch ? snippetMatch[1].trim() : undefined,
+      })
+    }
+  }
+
+  if (hits.length > 0) return hits.slice(0, 10)
+
+  // 2. 尝试解析 Markdown 列表 (**N. [Title](URL)** \n> **Summary**: ...)
+  const mdRegex = /\*\*(\d+)\.\s+\[(.*?)\]\((https?:\/\/[^\s)]+)\)\*\*(?:\s*\n>\s*\*\*Summary\*\*:\s*([^\n]+))?/gi
+  while ((match = mdRegex.exec(text)) !== null) {
+    const no = parseInt(match[1], 10)
+    const title = match[2].trim()
+    const url = match[3].trim()
+    const snippet = match[4] ? match[4].trim() : undefined
+    let domain = ''
+    try { domain = new URL(url).hostname.replace(/^www\./, '') } catch {}
+    hits.push({ no, title, url, domain, snippet })
+  }
+
+  if (hits.length > 0) return hits.slice(0, 10)
+
+  // 3. 通用兜底正则匹配 URL
+  const urls = text.match(/https?:\/\/[^\s)"'<>\\\]]+/g) || []
   const seen = new Set<string>()
-  const hits: Hit[] = []
   for (const url of urls) {
     if (seen.has(url)) continue
     seen.add(url)
-    // Grab the nearest preceding non-empty line as a rough title.
     const before = text.slice(0, text.indexOf(url)).split('\n').filter(Boolean).pop() || ''
-    hits.push({ title: before.replace(/^[-*\d.\s]+/, '').slice(0, 80) || url, url })
+    let domain = ''
+    try { domain = new URL(url).hostname.replace(/^www\./, '') } catch {}
+    hits.push({
+      title: before.replace(/^[-*\d.\s]+/, '').slice(0, 80) || url,
+      url,
+      domain,
+    })
     if (hits.length >= 8) break
   }
   return hits

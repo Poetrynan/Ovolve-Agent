@@ -11,7 +11,7 @@
 // that way constantly and a progress header beats bare checkboxes.
 //
 // Inline `$…$` / block `$$…$$` math renders via remark-math + rehype-katex.
-import { isValidElement, memo, useMemo, type ComponentProps, type ReactNode } from 'react'
+import React, { isValidElement, memo, useMemo, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -26,6 +26,7 @@ import { DiffBlock } from './DiffBlock'
 import { MermaidBlock } from './MermaidBlock'
 import { PlanBlock, PlanItemRow } from './PlanBlock'
 import { SciWidgetBlock } from '@/components/chat/SciWidgetBlock'
+import { CitationPill } from './CitationPill'
 
 interface Props {
   content: string
@@ -124,11 +125,29 @@ function InlineFileChip({ path, children }: { path: string; children: ReactNode 
   )
 }
 
+export function renderWithCitations(node: ReactNode): ReactNode {
+  if (typeof node === 'string') {
+    const parts = node.split(/(\[\d+\])/g)
+    if (parts.length === 1) return node
+    return parts.map((part, i) => {
+      const m = /^\[(\d+)\]$/.exec(part)
+      if (m) {
+        return <CitationPill key={i} index={parseInt(m[1], 10)} />
+      }
+      return part
+    })
+  }
+  if (Array.isArray(node)) {
+    return node.map((child, i) => <React.Fragment key={i}>{renderWithCitations(child)}</React.Fragment>)
+  }
+  return node
+}
+
 const MD_COMPONENTS: MarkdownProps['components'] = {
   h1: ({ children }) => <h1 className="text-base font-bold mt-4 mb-2">{children}</h1>,
   h2: ({ children }) => <h2 className="text-[0.95rem] font-bold mt-3 mb-1.5">{children}</h2>,
   h3: ({ children }) => <h3 className="text-[0.9rem] font-semibold mt-2.5 mb-1">{children}</h3>,
-  p: ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>,
+  p: ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed">{renderWithCitations(children)}</p>,
   // A GFM task list (`- [ ] …`) is a plan, not a bullet list — remark-gfm
   // marks it with `contains-task-list`. Route it to the progress card.
   ul: ({ children, className: ulClassName, node }) => {
@@ -198,6 +217,12 @@ const MD_COMPONENTS: MarkdownProps['components'] = {
   ),
   hr: () => <hr className="border-border/40 my-3" />,
   a: ({ href, children }) => {
+    const rawText = typeof children === 'string' ? children.trim() : ''
+    const citationMatch = rawText.match(/^\[?(\d+)\]?$/)
+    if (citationMatch && href && /^https?:\/\//i.test(href)) {
+      return <CitationPill index={parseInt(citationMatch[1], 10)} href={href} />
+    }
+
     const isFileLink = href?.startsWith('file://') || href?.includes('#L') || /\.(rs|ts|tsx|js|jsx|py|go|json|md|css|html)(#|$)/i.test(href || '')
     if (isFileLink && href) {
       let cleanHref = href.trim()
