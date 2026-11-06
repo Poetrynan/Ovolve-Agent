@@ -625,7 +625,7 @@ export default function ChatPage({
 
           {/* Dual-posture Tripartite Capsule (when conversation has messages) */}
           {messages.length > 0 && (
-            <SessionTripartiteCapsule variant="header" className="hidden sm:inline-flex ml-1" />
+            <SessionTripartiteCapsule variant="header" hideBranch className="hidden sm:inline-flex ml-1" />
           )}
 
           {/* Connection status dot */}
@@ -979,10 +979,11 @@ export default function ChatPage({
                 onResume={resumeTurn}
                 slashActions={slashActions}
                 onSlashInsert={handleSlashInsert}
+                scopeSlot={<SessionTripartiteCapsule variant="composer" />}
               />
               {messages.length === 0 && (
                 <div className="flex items-center h-9 px-2 pt-0.5">
-                  <SessionTripartiteCapsule variant="hero" />
+                  <SessionTripartiteCapsule variant="hero" hideBranch />
                 </div>
               )}
             </div>

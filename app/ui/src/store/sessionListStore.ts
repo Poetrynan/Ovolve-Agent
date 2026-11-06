@@ -136,7 +136,7 @@ interface SessionListState {
    * New conversation. `executionMode: 'worktree'` gives it its own copy of the
    * project instead of editing the project in place.
    */
-  newSession: (opts?: { executionMode?: 'worktree'; startingPoint?: string; title?: string }) => void
+  newSession: (opts?: { executionMode?: 'worktree'; worktree?: boolean; startingPoint?: string; title?: string }) => void
   /** Ask the backend what the on-screen conversation's copy looks like now. */
   requestWorktreeStatus: () => void
   /** Merge the copy's branch back into its base. Resolves with the reply. */
@@ -286,7 +286,23 @@ export const useSessionListStore = create<SessionListState>((set, get) => ({
   refresh: () => { useAgentStore.getState().send('session_list') },
   newSession: (opts) => {
     useSidePanelStore.getState().switchSession(null)
-    useAgentStore.getState().send('session_new', opts)
+    const state = get()
+    const payload = opts?.worktree
+      ? {
+          executionMode: 'worktree',
+          ...(opts.startingPoint ? { startingPoint: opts.startingPoint } : {}),
+          ...(opts.title ? { title: opts.title } : {}),
+        }
+      : opts
+    useAgentStore.getState().send('session_new', payload)
+    if (opts?.worktree || opts?.executionMode === 'worktree') {
+      // The blank conversation this replaces must not stay behind as a second
+      // empty row in the list.
+      const blank = state.sessions.find((s) => s.id === state.activeId)
+      if (blank?.id && (blank.message_count ?? 0) === 0) {
+        useAgentStore.getState().send('session_delete', { sessionId: blank.id })
+      }
+    }
   },
 
   requestWorktreeStatus: () => {
