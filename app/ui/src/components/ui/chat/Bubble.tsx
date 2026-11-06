@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { MarkdownContent } from './MarkdownContent'
+import { MediaPreviewStrip } from '@components/chat/MediaPreviewCard'
 import { Copy, Check, Pencil, RefreshCw, GitBranch, Undo2 } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@components/ui/tooltip'
 
@@ -212,6 +213,7 @@ export function Bubble({ role, children, className, messageId, streaming, onEdit
             </div>
           )
         )}
+        {typeof children === 'string' && <MediaPreviewStrip text={children} />}
       </div>
 
       <div
