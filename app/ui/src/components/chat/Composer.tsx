@@ -28,6 +28,7 @@ import type { ContextRef } from '@store/composerContextStore'
 import { useAgentStore } from '@store/agentStore'
 import { countTokens, encodingFor } from '@lib/tokens'
 import { useResolvedThinkingCapability } from '@hooks/useResolvedThinkingCapability'
+import { useWidgetStateStore } from '@store/widgetStateStore'
 
 const MAX_ATTACHMENTS = 10
 const MAX_BYTES = 20 * 1024 * 1024 // 20 MB, a common default guard
@@ -389,9 +390,15 @@ export function Composer({
       steer(all.length ? `${value}\n\n<context>\n${all.join('\n')}\n</context>` : value)
     } else {
       const hints = textMentions.map((m) => `@${m.kind}:${m.ref}`)
-      const payload = hints.length
+      let payload = hints.length
         ? `${value}\n\n<context>\n${hints.join('\n')}\n</context>`
         : value
+      const widgetModelContent = useWidgetStateStore.getState().getLatestModelContent()
+      if (widgetModelContent && Object.keys(widgetModelContent).length > 0) {
+        payload = `${payload}\n\n<untrusted_widget_state>\n${JSON.stringify(widgetModelContent)}\n</untrusted_widget_state>`
+        useWidgetStateStore.getState().clearActiveModelContent()
+      }
+
       onSend(payload, steerIntent, structuredRefs)
     }
     onValueChange('')

@@ -11,7 +11,7 @@
 // that way constantly and a progress header beats bare checkboxes.
 //
 // Inline `$…$` / block `$$…$$` math renders via remark-math + rehype-katex.
-import { isValidElement, memo, type ComponentProps, type ReactNode } from 'react'
+import { isValidElement, memo, useMemo, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -25,6 +25,7 @@ import { CodeBlock } from './CodeBlock'
 import { DiffBlock } from './DiffBlock'
 import { MermaidBlock } from './MermaidBlock'
 import { PlanBlock, PlanItemRow } from './PlanBlock'
+import { SciWidgetBlock } from '@/components/chat/SciWidgetBlock'
 
 interface Props {
   content: string
@@ -122,7 +123,6 @@ function InlineFileChip({ path, children }: { path: string; children: ReactNode 
     </button>
   )
 }
-
 
 const MD_COMPONENTS: MarkdownProps['components'] = {
   h1: ({ children }) => <h1 className="text-base font-bold mt-4 mb-2">{children}</h1>,
@@ -243,6 +243,48 @@ const MD_COMPONENTS: MarkdownProps['components'] = {
   },
 }
 
+export interface MarkdownSegment {
+  type: 'text' | 'widget'
+  content?: string
+  rawJson?: string
+}
+
+export function parseMarkdownSegments(raw: string): MarkdownSegment[] {
+  if (!raw || (!raw.includes('::widget') && !raw.includes('::visualize'))) {
+    return [{ type: 'text', content: raw }]
+  }
+
+  const lines = raw.split('\n')
+  const segments: MarkdownSegment[] = []
+  let currentTextLines: string[] = []
+
+  const flushText = () => {
+    if (currentTextLines.length > 0) {
+      const text = currentTextLines.join('\n').trim()
+      if (text.length > 0) {
+        segments.push({ type: 'text', content: text })
+      }
+      currentTextLines = []
+    }
+  }
+
+  const DIRECTIVE_PREFIX_RE = /^::(?:widget|visualize)(\{.+\})$/
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    const match = trimmed.match(DIRECTIVE_PREFIX_RE)
+    if (match) {
+      flushText()
+      segments.push({ type: 'widget', rawJson: match[1] })
+    } else {
+      currentTextLines.push(line)
+    }
+  }
+  flushText()
+
+  return segments.length > 0 ? segments : [{ type: 'text', content: raw }]
+}
+
 /**
  * Prose-styled markdown renderer. Used inside <Bubble> for assistant messages.
  * Tailwind Typography-like inline styles without pulling in @tailwindcss/typography.
@@ -253,16 +295,42 @@ const MD_COMPONENTS: MarkdownProps['components'] = {
  * message on every render of the page — including all the settled history, which
  * cannot possibly have changed. Both props are primitives, so the default
  * shallow compare is exactly the right check: same text, same output, skip.
+ * Intercepts embedded ::widget{...} and ::visualize{...} directives as interactive SciWidgetBlock elements.
  */
 export const MarkdownContent = memo(function MarkdownContent({ content, className }: Props) {
+  const segments = useMemo(() => parseMarkdownSegments(content), [content])
+
+  if (segments.length === 1 && segments[0].type === 'text') {
+    return (
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
+        className={cn('prose-chat select-text', className)}
+        components={MD_COMPONENTS}
+      >
+        {segments[0].content || ''}
+      </ReactMarkdown>
+    )
+  }
+
   return (
-    <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
-      rehypePlugins={REHYPE_PLUGINS}
-      className={cn('prose-chat select-text', className)}
-      components={MD_COMPONENTS}
-    >
-      {content}
-    </ReactMarkdown>
+    <div className={cn('space-y-2', className)}>
+      {segments.map((seg, idx) => {
+        if (seg.type === 'widget' && seg.rawJson) {
+          return <SciWidgetBlock key={`widget-${idx}`} rawJson={seg.rawJson} />
+        }
+        return (
+          <ReactMarkdown
+            key={`md-${idx}`}
+            remarkPlugins={REMARK_PLUGINS}
+            rehypePlugins={REHYPE_PLUGINS}
+            className="prose-chat select-text"
+            components={MD_COMPONENTS}
+          >
+            {seg.content || ''}
+          </ReactMarkdown>
+        )
+      })}
+    </div>
   )
 })
