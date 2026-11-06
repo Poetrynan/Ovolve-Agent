@@ -47,6 +47,7 @@ export interface EvolutionInsight {
   lifecycleRevision?: number
 }
 
+export type AutoClawEvolutionProposal = InlineEvolutionProposal;
 export interface InlineEvolutionProposal {
   id?: string
   proposal_id?: string

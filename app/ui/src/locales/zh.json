@@ -1052,7 +1052,23 @@
       "persistence": "设置开机自启",
       "processKill": "结束进程",
       "credentialAccess": "触碰密码凭据"
-    }
+    },
+    "allowOnce": "允许一次",
+    "explain": "解释",
+    "reExplain": "重新解释",
+    "explaining": "极速小模型正在审计操作意图...",
+    "explainingBtn": "分析中...",
+    "explainTitle": "操作安全意图说明",
+    "explainTooltip": "调用极速小模型分析该操作的意图与安全边界",
+    "expandContent": "展开完整内容",
+    "collapseContent": "收起完整内容",
+    "qoderTitle": "允许“{{action}}”？",
+    "actionJs": "运行 JavaScript",
+    "actionCmd": "执行系统命令",
+    "actionFile": "修改文件",
+    "handoffTitle": "此操作需要你亲自执行",
+    "handoffNote": "这类动作涉及你的账号与安全边界，Agent 无法代为执行或批准，请在对应页面或应用中亲手完成。",
+    "alwaysBlockedHint": "删除/支付/验证码类操作每次都要确认"
   },
   "permission": {
     "header": "权限档位",

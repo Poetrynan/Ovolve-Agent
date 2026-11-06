@@ -1,6 +1,6 @@
 // src/components/chat/EvolutionProposalCard.tsx
-// 原生聊天流就地自进化审核卡片 (In-Chat Evolution Proposal Card)
-// 支持 [✓ 批准并生效]、[✕ 忽略]、[✎ 调整内容]，并在卡片内就地呈现状态转变，绝不强制跳转离页。
+// AutoClaw 原生聊天流就地自进化审核卡片 (In-Chat Evolution Proposal Card)
+// 支持 [✓ 批准并生效]、[✕ 拒绝]、[✎ 调整内容]，并在卡片内就地呈现状态转变，绝不强制跳转离页。
 
 import React, { useState } from 'react'
 import {
@@ -9,6 +9,7 @@ import {
   XCircle,
   Edit3,
   FileCode,
+  Shield,
   Loader2,
   Check,
   X,
@@ -19,10 +20,10 @@ import { Button } from '@components/ui/button'
 import { Badge } from '@components/ui/badge'
 import { cn } from '@lib/utils'
 import { API_BASE, apiFetch } from '@lib/api'
-import type { InlineEvolutionProposal } from '@apptypes/index'
+import type { AutoClawEvolutionProposal } from '@apptypes/index'
 
 interface Props {
-  proposal: InlineEvolutionProposal
+  proposal: AutoClawEvolutionProposal
   onApproved?: (proposalId: string) => void
   onRejected?: (proposalId: string) => void
 }
@@ -34,9 +35,42 @@ export function EvolutionProposalCard({ proposal, onApproved, onRejected }: Prop
   const [editing, setEditing] = useState(false)
   const [draftContent, setDraftContent] = useState(proposal.proposed_change || proposal.user_advice || '')
   const [error, setError] = useState<string | null>(null)
+  const [explaining, setExplaining] = useState(false)
+  const [explanation, setExplanation] = useState<string[] | null>(null)
+  const [explainModel, setExplainModel] = useState<string>('')
+
+  const fetchExplanation = async () => {
+    if (explaining) return
+    setExplaining(true)
+    try {
+      const res = await apiFetch(`${API_BASE}/api/utility/explain`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'evolution',
+          targetFile,
+          triggerType,
+          reason,
+          draft: draftContent,
+        }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        if (data.ok && Array.isArray(data.explanation) && data.explanation.length > 0) {
+          setExplanation(data.explanation)
+          if (data.model) setExplainModel(data.model)
+        }
+      }
+    } catch {
+      // fail-open
+    } finally {
+      setExplaining(false)
+    }
+  }
 
   const targetFile = proposal.target_file || proposal.targetFile || 'AGENTS.md'
   const triggerType = proposal.trigger_type || 'preference'
+  const confidence = proposal.confidence || 'high'
   const reason = proposal.reason || proposal.user_reason || '根据会话交互总结出的持续规则'
 
   const triggerLabelMap: Record<string, { label: string; color: string }> = {
@@ -118,7 +152,7 @@ export function EvolutionProposalCard({ proposal, onApproved, onRejected }: Prop
         <div className="flex items-center gap-2 min-w-0">
           <XCircle className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="font-medium">已忽略此自进化提议</span>
-          <span className="text-[11px] text-muted-foreground/70">（14 天内不再提示同类签名）</span>
+          <span className="text-[11px] text-ink-3">（14 天内不再提示同类签名）</span>
         </div>
         <Badge variant="outline" className="text-[10px] text-muted-foreground border-muted/60">
           Ignored
@@ -127,7 +161,7 @@ export function EvolutionProposalCard({ proposal, onApproved, onRejected }: Prop
     )
   }
 
-  // 3. 待决状态（交互式卡片）
+  // 3. 待决状态（AutoClaw 交互式卡片）
   return (
     <div className="my-3 overflow-hidden rounded-2xl border border-amber-500/30 bg-card/95 shadow-md backdrop-blur-xl transition-all ring-1 ring-amber-500/15">
       {/* 头部条带 */}
@@ -140,7 +174,7 @@ export function EvolutionProposalCard({ proposal, onApproved, onRejected }: Prop
             自进化规则提议
           </span>
           {proposal.signature && (
-            <span className="hidden sm:inline-flex font-mono text-[11px] text-muted-foreground/80 truncate max-w-[140px]">
+            <span className="hidden sm:inline-flex font-mono text-[11px] text-ink-3 truncate max-w-[140px]">
               #{proposal.signature}
             </span>
           )}
@@ -159,7 +193,7 @@ export function EvolutionProposalCard({ proposal, onApproved, onRejected }: Prop
       {/* 证据与理由 */}
       <div className="px-4 pt-3 pb-2 space-y-2.5">
         <div className="text-[12px] leading-relaxed text-muted-foreground">
-          <span className="font-semibold text-foreground mr-1.5">触发依据:</span>
+          <span className="font-semibold text-ink-1 mr-1.5">触发依据:</span>
           {reason}
         </div>
 
@@ -171,7 +205,7 @@ export function EvolutionProposalCard({ proposal, onApproved, onRejected }: Prop
               提议写入规则 ({targetFile})
             </span>
             {proposal.payload_hash && (
-              <span className="flex items-center gap-0.5 text-[10px] text-muted-foreground/70 font-mono">
+              <span className="flex items-center gap-0.5 text-[10px] text-ink-3 font-mono">
                 <Hash className="h-2.5 w-2.5" />
                 {proposal.payload_hash.slice(0, 8)}
               </span>
@@ -192,6 +226,39 @@ export function EvolutionProposalCard({ proposal, onApproved, onRejected }: Prop
           )}
         </div>
 
+        {(explanation || explaining) && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 dark:bg-amber-500/10 p-3 text-xs animate-fade-in shadow-2xs">
+            {explaining && !explanation ? (
+              <div className="flex items-center gap-2 text-muted-foreground py-1">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                <span className="text-[11px]">正在审计自进化提议的意图与影响边界...</span>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                    <span>自进化意图与影响解读</span>
+                  </span>
+                  {explainModel && (
+                    <span className="font-mono text-[10px] text-muted-foreground/75">
+                      {explainModel}
+                    </span>
+                  )}
+                </div>
+                <ul className="space-y-1 text-ink-1 text-xs leading-relaxed">
+                  {explanation?.map((item, i) => (
+                    <li key={i} className="flex items-start gap-1.5">
+                      <span className="text-amber-500 shrink-0 mt-0.5">•</span>
+                      <span className="min-w-0">{item.replace(/^[•\-*]\s*/, '')}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+
         {error && (
           <div className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-600 dark:text-rose-400">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
@@ -202,15 +269,42 @@ export function EvolutionProposalCard({ proposal, onApproved, onRejected }: Prop
 
       {/* 底部操作条 */}
       <div className="flex items-center justify-between border-t border-border/50 bg-background/40 px-4 py-2">
-        <button
-          type="button"
-          onClick={() => setEditing(!editing)}
-          disabled={loading}
-          className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <Edit3 className="h-3 w-3" />
-          <span>{editing ? '取消编辑' : '调整内容'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setEditing(!editing)}
+            disabled={loading}
+            className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <Edit3 className="h-3 w-3" />
+            <span>{editing ? '取消编辑' : '调整内容'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={fetchExplanation}
+            disabled={explaining || loading}
+            title="分析此条自进化提议的核心意图与行为影响"
+            className={cn(
+              "h-6 px-2 rounded-md text-[11px] font-medium border transition-all active:scale-98 flex items-center gap-1",
+              explanation
+                ? "bg-amber-500/10 text-amber-600 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
+                : "bg-muted/40 text-muted-foreground hover:text-foreground border-border/50"
+            )}
+          >
+            {explaining ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
+                <span>分析中...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-3 h-3 text-amber-500" />
+                <span>{explanation ? '重新解读' : '解读进化'}</span>
+              </>
+            )}
+          </button>
+        </div>
 
         <div className="flex items-center gap-2">
           <Button

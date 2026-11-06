@@ -51,6 +51,7 @@ import { wireS5S6Seams } from "./seams_s5_s6.js";
 import {
   handle_health,
   handle_confirm_goal_stopped,
+  handle_utility_explain,
   handle_migrations_status,
   handle_migrations_retry,
   handle_learning_bundles,
@@ -238,6 +239,7 @@ export function buildHandlerRegistry(wsHandler?: WebSocketHandler): HandlerRegis
   return {
     handle_health,
     handle_confirm_goal_stopped,
+    handle_utility_explain,
     handle_migrations_status,
     handle_migrations_retry,
     handle_learning_bundles,

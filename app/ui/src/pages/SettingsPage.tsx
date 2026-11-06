@@ -23,6 +23,7 @@ import { ThemeSwitcher } from '@components/theme-toggle'
 import { LanguageSwitcher } from '@components/LanguageSwitcher'
 import { DensitySelector } from '@components/chat/DensitySelector'
 import { ProviderSettings } from '@components/settings/ProviderSettings'
+import { UtilityModelSettings } from '@components/settings/UtilityModelSettings'
 import { MemorySettings } from '@components/settings/MemorySettings'
 import { MemoryDiagnostics } from '@components/settings/MemoryDiagnostics'
 import { WikiClaims } from '@components/settings/WikiClaims'
@@ -1028,6 +1029,7 @@ export default function SettingsPage() {
               action={saveButton}
             >
               <ProviderSettings />
+              <UtilityModelSettings />
               <SettingGroup title={t('settingsPage.advancedTitle')}>
                 <SettingRow
                   htmlFor="max-tokens"

@@ -1052,7 +1052,23 @@
       "persistence": "set up auto-start",
       "processKill": "kill processes",
       "credentialAccess": "touch credentials"
-    }
+    },
+    "allowOnce": "Allow Once",
+    "explain": "Explain",
+    "reExplain": "Re-explain",
+    "explaining": "Utility model is auditing safety intent...",
+    "explainingBtn": "Auditing...",
+    "explainTitle": "Safety Intent Analysis",
+    "explainTooltip": "Invoke lightweight utility model to analyze intent and safety boundaries",
+    "expandContent": "Expand full content",
+    "collapseContent": "Collapse full content",
+    "qoderTitle": "Allow \"{{action}}\"?",
+    "actionJs": "run JavaScript",
+    "actionCmd": "execute system command",
+    "actionFile": "modify file",
+    "handoffTitle": "This action requires manual execution",
+    "handoffNote": "This action touches personal security boundaries. The agent cannot execute or approve it.",
+    "alwaysBlockedHint": "Actions like deletion, payment, or captcha require per-action confirmation"
   },
   "permission": {
     "header": "Permission level",

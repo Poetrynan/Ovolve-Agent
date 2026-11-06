@@ -120,6 +120,7 @@ export const ROUTE_TABLE: readonly RouteSpec[] = [
   { m: "POST", p: "/api/goals/{id}/run", h: "handle_run_goal", seg: "S4", src: 3418, parse: "none", seams: ["goalManager", "goalScheduler"] },
   { m: "POST", p: "/api/goals/{id}/pause", h: "handle_pause_goal", seg: "S4", src: 3442, parse: "none", seams: ["goalManager", "goalScheduler"] },
   { m: "POST", p: "/api/goals/{id}/confirm-stopped", h: "handle_confirm_goal_stopped", seg: "S3", src: 2880, parse: "none", seams: ["goalManager", "goalScheduler"] },
+  { m: "POST", p: "/api/utility/explain", h: "handle_utility_explain", seg: "S3", src: 9400, parse: "json=await request.json() / except Exception -> {}", seams: [] },
   { m: "GET", p: "/api/goals/{id}/iterations", h: "handle_goal_iterations", seg: "S4", src: 3470, parse: "none", seams: ["goalManager"] },
   { m: "GET", p: "/api/goals/{id}/events", h: "handle_goal_events", seg: "S4", src: 3499, parse: "none", seams: ["goalManager"] },
   { m: "GET", p: "/api/goals/{id}/contract", h: "handle_goal_contract", seg: "S4", src: 3529, parse: "none", seams: ["acceptanceContract", "storage"] },

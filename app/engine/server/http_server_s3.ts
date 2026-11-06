@@ -219,6 +219,7 @@ import {
   PyOSErrorP,
   PyRuntimeErrorP,
   ROUTER_KEY,
+  SERVER_STATE,
   type JsonDict,
   type WebRequest,
   type WebResponse,
@@ -833,3 +834,185 @@ export async function handle_get_file(
 }
 
 // PORT STATUS: 本文件无 TODO(port)。
+
+
+export async function handle_utility_explain(
+  request: WebRequest,
+): Promise<WebResponse> {
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+
+  const reqType = String(body.type || "tool");
+  const toolName = String(body.toolName || body.tool_name || "");
+  const args = (body.args || {}) as Record<string, any>;
+  const confirmReason = String(body.confirmReason || body.confirm_reason || "");
+  const scenarioTags = Array.isArray(body.scenarioTags) ? body.scenarioTags : [];
+
+  // Evolution fields
+  const targetFile = String(body.targetFile || body.target_file || "AGENTS.md");
+  const triggerType = String(body.triggerType || body.trigger_type || "");
+  const reason = String(body.reason || body.user_reason || "");
+  const draft = String(body.draft || body.proposed_change || body.user_advice || "");
+
+  const utility_config = (SERVER_STATE._CONFIG?.utility_model || {}) as Record<string, any>;
+  const isEnabled = Boolean(utility_config.enabled);
+  const providerId = String(utility_config.provider_id || utility_config.providerId || utility_config.custom_provider_id || "").trim();
+  const modelId = String(utility_config.model_id || utility_config.modelId || utility_config.custom_model_id || "").trim();
+  const temperature = typeof utility_config.temperature === "number" ? utility_config.temperature : 0.1;
+  const max_tokens = typeof utility_config.max_tokens === "number" ? utility_config.max_tokens : 150;
+
+  const hasUserConfiguredModel = isEnabled && Boolean(providerId && modelId);
+
+  const buildHeuristicExplanation = (): string[] => {
+    if (reqType === "evolution") {
+      const cleanDraft = draft.replace(/^[\-*•]\s*/, "").slice(0, 80);
+      return [
+        `• 核心意图：根据会话交互总结出的持续规范${triggerType ? `（${triggerType}）` : ""}`,
+        `• 行为改变：批准后将固化至 [${targetFile}]，后续面对同类任务时自动遵守`,
+        cleanDraft ? `• 提议摘要：“${cleanDraft}${draft.length > 80 ? "…" : ""}”` : `• 影响范围：作用于工作区 ${targetFile}，可随时在演化中心撤销`,
+      ];
+    }
+
+    const rawCmd = String(args.command || args.CommandLine || args.cmd || "");
+    const rawPath = String(args.path || args.TargetFile || args.file_path || "");
+    if (rawCmd) {
+      const isReadOnly = /^(git\s+(status|log|diff|branch|show)|ls|dir|cat|echo|find|grep|pwd)\b/i.test(rawCmd.trim());
+      if (isReadOnly) {
+        return [
+          "• 该操作会在当前工作区执行命令，读取环境信息或版本历史",
+          "• 只会对仓库或目录执行只读查询，不会修改、删除或提交任何文件",
+        ];
+      } else {
+        return [
+          "• 该操作会在宿主环境中执行命令行脚本并调用系统命令",
+          "• 可能会对文件、进程或系统环境产生写操作或状态更改，请确认命令安全",
+        ];
+      }
+    } else if (rawPath) {
+      return [
+        `• 该操作涉及对本地文件路径 [${rawPath}] 的读取或写入`,
+        "• 请检查文件路径与改动内容，确认变更在预期工程范围内",
+      ];
+    } else {
+      return [
+        `• 该操作会调用系统工具 [${toolName || "未知工具"}] 执行相应任务`,
+        "• 请确认工具调用参数符合当前操作上下文与安全预期",
+      ];
+    }
+  };
+
+  if (!hasUserConfiguredModel) {
+    return json_response({
+      ok: true,
+      configured: false,
+      explanation: buildHeuristicExplanation(),
+      model: "未配置小模型 (本地规则分析)",
+      elapsed_ms: 0,
+    });
+  }
+
+  try {
+    const { get_model_registry } = await import("../model_registry_impl.js");
+    const reg = get_model_registry();
+    const target = `${providerId}:${modelId}`;
+    let resolved = reg.resolve(target);
+    if (!resolved.ok) {
+      resolved = reg.resolve(modelId);
+    }
+
+    if (!resolved.ok || !resolved.value) {
+      return json_response({
+        ok: true,
+        configured: false,
+        explanation: buildHeuristicExplanation(),
+        model: `配置模型 [${target}] 解析失败`,
+        elapsed_ms: 0,
+      });
+    }
+
+    const val: any = resolved.value;
+    const modelLabel = `${val.provider_id || providerId}:${val.model_id || modelId}`;
+    const { get_llm_client } = await import("../llm_client.js");
+    const base_llm = get_llm_client(SERVER_STATE._CONFIG);
+    const bound_llm = base_llm.bind(resolved.value);
+
+    let system = "";
+    let prompt = "";
+
+    if (reqType === "evolution") {
+      system = `你是一个专业严谨的 AI Agent 自进化与规则演化审计助手。
+用户正在审查一条由 Agent 提议写入规则系统的“自进化提议”。
+请用简炼、客观、明确的中文，输出 2~3 条要点（每条单独成行，且必须以 "• " 开头），直接向用户解释：
+1. 这次进化到底在学什么（提炼出的核心规则/偏好意图）
+2. 批准后 Agent 在后续任务中的具体行为变化（如何改进、在什么场景下遵守）
+3. 影响范围或需要留意的边界（适用的文件与范围）
+严禁废话、严禁Markdown标题，直接输出 "• " 要点列表。`;
+
+      prompt = `请对以下自进化提议进行解析：
+【目标文件】: ${targetFile}
+【触发类型】: ${triggerType || "对话与任务复盘"}
+【提议依据】: ${reason || "根据会话交互总结出的持续规则"}
+【拟写入的规则内容】:
+${draft || "（无规则正文）"}`;
+    } else {
+      system = `你是一个专业严谨的代码与命令行安全审计助手。
+请分析即将执行的操作，输出2~3条精炼、客观、明确的安全意图与影响边界说明。
+要求：
+1. 每条要点单独成行，且必须以 "• " 开头。
+2. 说明该操作的真实意图与安全边界（例如：仅执行只读查询/会修改哪些文件/是否调用系统命令/是否有网络请求或危险副作用）。
+3. 严禁废话、严禁Markdown标题或额外包装，直接输出 "• " 要点列表。`;
+
+      prompt = `分析此操作：
+工具: ${toolName || "系统命令/操作"}
+参数:
+${JSON.stringify(args, null, 2)}
+${confirmReason ? `拦截原因: ${confirmReason}` : ""}
+${scenarioTags.length ? `场景标签: ${scenarioTags.join(", ")}` : ""}`;
+    }
+
+    const startTime = Date.now();
+    let explanation: string[] = [];
+
+    const res = await bound_llm.chat(
+      [{ role: "user", content: prompt }],
+      max_tokens,
+      temperature,
+      system,
+      {}
+    );
+    const resVal: any = res.value;
+    if (res.ok && resVal?.text) {
+      const text = String(resVal.text).trim();
+      explanation = text
+        .split("\n")
+        .map((l: string) => l.trim())
+        .filter(Boolean)
+        .map((l: string) => (l.startsWith("•") || l.startsWith("-") || l.startsWith("*") ? l.replace(/^[\-*•]\s*/, "• ") : `• ${l}`));
+    }
+
+    if (!explanation.length) {
+      explanation = buildHeuristicExplanation();
+    }
+
+    const elapsed_ms = Date.now() - startTime;
+    return json_response({
+      ok: true,
+      configured: true,
+      explanation,
+      model: modelLabel,
+      elapsed_ms,
+    });
+  } catch {
+    return json_response({
+      ok: true,
+      configured: false,
+      explanation: buildHeuristicExplanation(),
+      model: "小模型调用异常 (本地规则兜底)",
+      elapsed_ms: 0,
+    });
+  }
+}

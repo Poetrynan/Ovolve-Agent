@@ -8,6 +8,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  Loader2,
   ShieldCheck, ShieldAlert, Globe, Wifi, FolderTree,
   UserCheck, Sparkles, ChevronDown, ChevronUp, Pencil,
   RotateCcw, Check, Ban, FileText, Repeat, Info, MessageSquare
@@ -15,6 +16,7 @@ import {
 import { cn } from '@/lib/utils'
 import { Badge } from '@components/ui/badge'
 import { Button } from '@components/ui/button'
+import { API_BASE, apiFetch } from '@lib/api'
 
 export interface HabitProposalData {
   id: string
@@ -76,6 +78,39 @@ export function HabitProposalCard({
 
   const dirty = draft.trim() !== baseCleanText.trim()
 
+  const [explaining, setExplaining] = useState(false)
+  const [explanation, setExplanation] = useState<string[] | null>(null)
+  const [explainModel, setExplainModel] = useState<string>('')
+
+  const fetchExplanation = async () => {
+    if (explaining) return
+    setExplaining(true)
+    try {
+      const res = await apiFetch(`${API_BASE}/api/utility/explain`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'evolution',
+          targetFile: proposal.targetFile || 'AGENTS.md',
+          triggerType: proposal.kind || meta.category,
+          reason: meta.reason,
+          draft: draft.trim(),
+        }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        if (data.ok && Array.isArray(data.explanation) && data.explanation.length > 0) {
+          setExplanation(data.explanation)
+          if (data.model) setExplainModel(data.model)
+        }
+      }
+    } catch {
+      // fail-open
+    } finally {
+      setExplaining(false)
+    }
+  }
+
   // 作用范围文案
   const targetScope = proposal.targetFile === 'AGENTS.md'
     ? (isEn ? 'Global Rules (AGENTS.md)' : '全局执行规范')
@@ -113,6 +148,30 @@ export function HabitProposalCard({
         <div className="flex items-center gap-1.5 ml-auto">
           <button
             type="button"
+            onClick={fetchExplanation}
+            disabled={explaining || busy}
+            title="分析此条自进化提议的核心意图与行为影响"
+            className={cn(
+              "inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded transition-colors font-medium cursor-pointer border",
+              explanation
+                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
+                : "text-muted-foreground hover:text-foreground hover:bg-muted border-border/40"
+            )}
+          >
+            {explaining ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
+                <span>分析中...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-3 h-3 text-amber-500" />
+                <span>{explanation ? '重新解读' : '解读进化'}</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => setEditing((v) => !v)}
             className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground px-2 py-1 rounded hover:bg-muted transition-colors font-medium cursor-pointer"
           >
@@ -145,6 +204,39 @@ export function HabitProposalCard({
           </Button>
         </div>
       </div>
+
+      {(explanation || explaining) && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 dark:bg-amber-500/10 p-3 text-xs animate-fade-in shadow-2xs">
+          {explaining && !explanation ? (
+            <div className="flex items-center gap-2 text-muted-foreground py-1">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+              <span className="text-[11px]">正在审计自进化提议的意图与影响边界...</span>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  <span>自进化意图与影响解读</span>
+                </span>
+                {explainModel && (
+                  <span className="font-mono text-[10px] text-muted-foreground/75">
+                    {explainModel}
+                  </span>
+                )}
+              </div>
+              <ul className="space-y-1 text-ink-1 text-xs leading-relaxed">
+                {explanation?.map((item, i) => (
+                  <li key={i} className="flex items-start gap-1.5">
+                    <span className="text-amber-500 shrink-0 mt-0.5">•</span>
+                    <span className="min-w-0">{item.replace(/^[•\-*]\s*/, '')}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 冲突替换旧规则提示 */}
       {proposal.supersedes && (
@@ -245,7 +337,7 @@ export function HabitProposalCard({
   )
 }
 
-function inferFriendlyMeta(proposal: HabitProposalData, lang: string = 'zh') {
+export function inferFriendlyMeta(proposal: HabitProposalData, lang: string = 'zh') {
   const detail = ((proposal.rationale || '') + ' ' + (proposal.draft || '') + ' ' + (proposal.kind || '')).toLowerCase()
   const rawDraft = (proposal.draft || '').replace(/^[-*]\s*/, '').replace(/^\[fact\]\s*/i, '').replace(/<n>/g, '').trim()
   const isEn = lang.startsWith('en')
