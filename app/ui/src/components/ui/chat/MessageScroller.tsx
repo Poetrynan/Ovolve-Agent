@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useCallback, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { TaskChecklistFloatingBar, useTaskChecklistData } from '@/components/chat/TaskChecklistFloatingBar'
 
 interface MessageScrollerProps {
   children: React.ReactNode
@@ -50,6 +51,8 @@ export function MessageScroller({
   /** Follow the tail? Only flipped to false when the user INTENTIONALLY scrolls upward. */
   const stickRef = useRef(true)
   const [showScrollBottomBtn, setShowScrollBottomBtn] = useState(false)
+  const checklistData = useTaskChecklistData()
+  const hasChecklist = checklistData.hasChecklist
   const isProgrammaticScrollRef = useRef(false)
   const rafScrollRef = useRef<number | null>(null)
   const prevResetKeyRef = useRef<string | null>(null)
@@ -328,17 +331,35 @@ export function MessageScroller({
         <div ref={bottomRef} />
       </div>
 
-      {/* Floating 'Scroll to Bottom' pill when user has scrolled up */}
-      {showScrollBottomBtn && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto animate-in fade-in slide-in-from-bottom-2 duration-200">
-          <button
-            type="button"
-            onClick={handleManualScrollToBottom}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-card/90 dark:bg-card/85 text-foreground shadow-lg border border-border/60 hover:bg-muted/90 backdrop-blur-xl transition-all cursor-pointer select-none group ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
-          >
-            <ArrowDown size={13} className="text-primary group-hover:translate-y-0.5 transition-transform" />
-            <span>回到底部</span>
-          </button>
+      {/* Floating Bottom Action Dock: Task Checklist Pill + Scroll to Bottom Button */}
+      {(hasChecklist || showScrollBottomBtn) && (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-auto flex items-center gap-1.5 animate-in fade-in slide-in-from-bottom-2 duration-200">
+          {/* 1. Checklist Step Pill & Floating Popover (opens strictly upward, leaving companion controls uncovered) */}
+          {hasChecklist && (
+            <TaskChecklistFloatingBar checklistData={checklistData} />
+          )}
+
+          {/* 2. Scroll to bottom button - NEVER covered! Sits side-by-side with step pill */}
+          {showScrollBottomBtn && (
+            <button
+              type="button"
+              onClick={handleManualScrollToBottom}
+              title="回到底部"
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full text-xs font-medium',
+                'bg-card/90 dark:bg-card/85 text-foreground shadow-lg border border-border/60 hover:bg-muted/90',
+                'backdrop-blur-xl transition-all cursor-pointer select-none group',
+                'ring-1 ring-black/[0.04] dark:ring-white/[0.08]',
+                hasChecklist ? 'h-7 w-7 justify-center p-0' : 'px-3 py-1.5',
+              )}
+            >
+              <ArrowDown
+                size={13}
+                className="text-primary group-hover:translate-y-0.5 transition-transform"
+              />
+              {!hasChecklist && <span>回到底部</span>}
+            </button>
+          )}
         </div>
       )}
     </div>
