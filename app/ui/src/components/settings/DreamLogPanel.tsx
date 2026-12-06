@@ -46,7 +46,7 @@ function fmtTime(ts: number, locale: string): string {
   }
 }
 
-export function DreamLogPanel({ root }: { root: string | null }) {
+export function DreamLogPanel({ root, refreshKey = 0 }: { root: string | null; refreshKey?: number }) {
   const { t, i18n } = useTranslation()
   const [entries, setEntries] = useState<DreamEntry[]>([])
   const [runs, setRuns] = useState<DreamRun[]>([])
@@ -86,7 +86,7 @@ export function DreamLogPanel({ root }: { root: string | null }) {
 
   useEffect(() => {
     void refresh(root)
-  }, [refresh, root])
+  }, [refresh, root, refreshKey])
 
   const summary = useMemo(() => {
     if (error) return t('dreamLog.error')

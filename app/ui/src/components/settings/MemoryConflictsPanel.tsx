@@ -36,8 +36,10 @@ interface ConflictsResponse {
 }
 
 
-export function MemoryConflictsPanel({ root, onChanged }: {
+export function MemoryConflictsPanel({ root, refreshKey = 0, onChanged }: {
   root: string | null
+  /** Incremented by parent when memory entries change or manual refresh runs. */
+  refreshKey?: number
   /** 裁决之后通知父面板刷新列表：同一条记忆在两处显示，状态必须同时变。 */
   onChanged?: () => void
 }) {
@@ -74,7 +76,7 @@ export function MemoryConflictsPanel({ root, onChanged }: {
     }
   }, [])
 
-  useEffect(() => { void refresh(root) }, [refresh, root])
+  useEffect(() => { void refresh(root) }, [refresh, root, refreshKey])
 
   /** 裁决。后端会在状态改不动时返回 409 + 原因，原样显示出来。 */
   const decide = async (id: string, status: string) => {

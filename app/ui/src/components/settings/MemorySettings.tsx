@@ -148,6 +148,7 @@ export function MemorySettings() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editText, setEditText] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [subPanelRev, setSubPanelRev] = useState(0)
 
   // Workspace list + which one this window has open. Resolved once; switching
   // the picker afterwards only changes local state, it does not switch the
@@ -343,7 +344,10 @@ export function MemorySettings() {
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => refresh(query, root, statusFilter)}
+              onClick={() => {
+                void refresh(query, root, statusFilter)
+                setSubPanelRev((n) => n + 1)
+              }}
               aria-label={t('common.refresh')}
               title={t('common.refresh')}
               className="h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted/60"
@@ -637,6 +641,7 @@ export function MemorySettings() {
 
       <MemoryConflictsPanel
         root={root}
+        refreshKey={subPanelRev}
         onChanged={() => void refresh(query, root, statusFilter)}
       />
 
@@ -647,7 +652,7 @@ export function MemorySettings() {
             空闲 Dream 与 Auto Dream 的运行账本。自动调度开关在「自进化 → 学习设置」。
           </p>
         </div>
-        <DreamLogPanel root={root} />
+        <DreamLogPanel root={root} refreshKey={subPanelRev} />
       </div>
 
     </div>

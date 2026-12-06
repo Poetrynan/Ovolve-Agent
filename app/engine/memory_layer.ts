@@ -2324,6 +2324,15 @@ export class MemoryLayer {
                 tokens_used: tokens,
                 wall_ms: Math.trunc((Date.now() / 1000 - t0) * 1000),
             });
+            // Post-dream reconcile pass: sweep expired memories, inspect disk memory
+            // files, and surface unresolved conflicts / pending merges (fail-open).
+            try {
+                const { get_memory_domain } = await import("./memory_domain.js");
+                const { reconcile_after_dream } = await import("./memory_reconcile.js");
+                await reconcile_after_dream(get_memory_domain(), this._root_dir);
+            } catch {
+                // fail-open: reconcile must never fail a completed dream pass
+            }
             beat.abort();
             await beatPromise.catch(() => undefined);
         } catch (e) {

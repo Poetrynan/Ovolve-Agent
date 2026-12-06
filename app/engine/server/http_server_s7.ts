@@ -451,12 +451,85 @@ export async function handle_memory_entry_update(request: RequestLike): Promise<
 
   const iid = request.match_info ? request.match_info.get("id", "") : "";
   const root = _memory_root(request);
-  const ml = get_seam("memory_layer_module");
-  const memory = ml.get_memory_layer().for_root(root);
 
   try {
-    const patch = body.get ? body.get("patch", body) : body;
-    const updated = memory.update_entry(iid, patch);
+    const patch: Record<string, any> =
+      body && typeof body.get === "function" ? (body.get("patch", body) || {}) : (body || {});
+
+    // 1. Dream merge proposal adjudication (`approve` | `reject`)
+    const mergeDecision = patch["mergeDecision"];
+    if (mergeDecision === "approve" || mergeDecision === "reject") {
+      const md = get_seam("memory_domain_module");
+      const domain = md?.get_memory_domain?.();
+      if (!domain) {
+        return json_response({ ok: false, error: "memory domain unavailable" }, 500);
+      }
+      const [ok, msg] =
+        mergeDecision === "approve"
+          ? await domain.approve_merge(iid, { reason: String(patch["reason"] || "user_approved") })
+          : await domain.reject_merge(iid, { reason: String(patch["reason"] || "user_rejected") });
+      if (!ok) return json_response({ ok: false, error: msg || "merge decision rejected" }, 409);
+      const updated = domain.get ? domain.get(iid) : null;
+      return json_response({
+        ok: true,
+        message: msg,
+        entry: updated && typeof updated.to_api === "function" ? updated.to_api() : updated,
+      });
+    }
+
+    // 2. Freshness confirmation (`{ confirm: true }`)
+    if (patch["confirm"] === true) {
+      const md = get_seam("memory_domain_module");
+      const domain = md.get_memory_domain();
+      const [ok, msg] = domain.confirm(iid, {
+        delta: typeof patch["delta"] === "number" ? patch["delta"] : undefined,
+      });
+      if (!ok) return json_response({ ok: false, error: msg || "confirm failed" }, 409);
+      const updated = domain.get ? domain.get(iid) : null;
+      return json_response({
+        ok: true,
+        message: msg,
+        entry: updated && typeof updated.to_api === "function" ? updated.to_api() : updated,
+      });
+    }
+
+    // 3. Lifecycle status transition (`{ status: 'active' | 'archived' | 'stale', reason }`)
+    if (typeof patch["status"] === "string" && patch["status"].trim()) {
+      const md = get_seam("memory_domain_module");
+      const domain = md.get_memory_domain();
+      const [ok, msg] = domain.set_status(iid, patch["status"].trim(), {
+        reason: typeof patch["reason"] === "string" ? patch["reason"] : "",
+        superseded_by: typeof patch["supersededBy"] === "string" ? patch["supersededBy"] : "",
+      });
+      if (!ok) return json_response({ ok: false, error: msg || "status transition rejected" }, 409);
+      const updated = domain.get ? domain.get(iid) : null;
+      return json_response({
+        ok: true,
+        entry: updated && typeof updated.to_api === "function" ? updated.to_api() : updated,
+      });
+    }
+
+    // 4. Content / metadata edit via MemoryLayer.update_entry
+    const ml = get_seam("memory_layer_module");
+    const memory = ml.get_memory_layer().for_root(root);
+    const hasPositionalFields =
+      "content" in patch || "tier" in patch || "importance" in patch || "tags" in patch;
+    const updated = hasPositionalFields
+      ? memory.update_entry(
+          iid,
+          patch["content"] ?? null,
+          patch["tier"] ?? null,
+          patch["importance"] ?? null,
+          Array.isArray(patch["tags"]) ? patch["tags"] : null,
+          root,
+        )
+      : memory.update_entry(iid, patch);
+    if (updated && typeof updated === "object" && "ok" in updated) {
+      if (!updated.ok) {
+        return json_response({ ok: false, error: String(updated.error || "update failed") }, 400);
+      }
+      return json_response({ ok: true, entry: updated.value });
+    }
     return json_response({ ok: true, entry: updated });
   } catch (exc: any) {
     return json_response({ ok: false, error: exc_str(exc) }, 500);
@@ -529,9 +602,37 @@ export async function handle_wiki_delete(request: RequestLike): Promise<Response
 // ── Handler 18: handle_memory_dream_runs (6157–6192) ────────────────────────
 export async function handle_memory_dream_runs(request: RequestLike): Promise<ResponseLike> {
   const router: any = app_state_require(request.app, ROUTER_KEY);
+  const rawRoot = request.query ? request.query.get("root") : null;
+  let limit = 20;
+  if (request.query) {
+    const parsed = parseInt(request.query.get("limit") || "20", 10);
+    if (Number.isFinite(parsed) && parsed > 0) limit = Math.min(parsed, 100);
+  }
   try {
-    const runs = router.storage.list_dream_runs();
-    return json_response({ ok: true, runs });
+    const rawRuns: any[] = router.storage.list_dream_runs(rawRoot, limit) || [];
+    const nowSec = Math.floor(Date.now() / 1000);
+    const runs = rawRuns.map((r: any) => {
+      if (!r || typeof r !== "object") return r;
+      const status = String(r.status ?? "");
+      const leaseUntil = Number(r.lease_until ?? r.leaseUntil ?? 0) || 0;
+      const stale =
+        typeof r.stale === "boolean"
+          ? r.stale
+          : status === "running" && leaseUntil > 0 && leaseUntil < nowSec;
+      return {
+        jobId: String(r.jobId ?? r.job_id ?? ""),
+        status,
+        stale,
+        outcome: String(r.outcome ?? ""),
+        proposalId: String(r.proposalId ?? r.proposal_id ?? ""),
+        startedAt: Number(r.startedAt ?? r.started_at ?? 0) || 0,
+        finishedAt: Number(r.finishedAt ?? r.finished_at ?? 0) || 0,
+        inputCount: Number(r.inputCount ?? r.input_count ?? 0) || 0,
+        tokensUsed: Number(r.tokensUsed ?? r.tokens_used ?? 0) || 0,
+        wallMs: Number(r.wallMs ?? r.wall_ms ?? 0) || 0,
+      };
+    });
+    return json_response({ ok: true, root: rawRoot ?? "", runs });
   } catch (exc: any) {
     return json_response({ ok: false, error: exc_str(exc) }, 500);
   }
@@ -541,9 +642,35 @@ export async function handle_memory_dream_runs(request: RequestLike): Promise<Re
 export async function handle_memory_conflicts(request: RequestLike): Promise<ResponseLike> {
   const root = _memory_root(request);
   const md = get_seam("memory_domain_module");
+  let limit = 50;
+  if (request.query) {
+    const parsed = parseInt(request.query.get("limit") || "50", 10);
+    if (Number.isFinite(parsed) && parsed > 0) limit = Math.min(parsed, 200);
+  }
+  const toApi = (item: any) => (item && typeof item.to_api === "function" ? item.to_api() : item);
   try {
-    const conflicts = md.get_memory_domain().find_conflicts(root);
-    return json_response({ ok: true, conflicts });
+    const domain = md.get_memory_domain();
+    if (typeof domain.conflicts === "function") {
+      const rawConflicts: any[] = domain.conflicts(root, limit) || [];
+      const rawDupes: any[][] =
+        typeof domain.duplicates === "function" ? domain.duplicates(root, { limit }) || [] : [];
+      const rawMerges: any[] =
+        typeof domain.pending_merges === "function"
+          ? domain.pending_merges(root, { limit }) || []
+          : [];
+      const conflicts = rawConflicts.map((g: any) => ({
+        claim: toApi(g?.claim),
+        peers: Array.isArray(g?.peers) ? g.peers.map(toApi) : [],
+      }));
+      const duplicates = rawDupes.map((grp) => (Array.isArray(grp) ? grp.map(toApi) : []));
+      const pendingMerges = rawMerges.map((m: any) => ({
+        proposal: toApi(m?.proposal),
+        sources: Array.isArray(m?.sources) ? m.sources.map(toApi) : [],
+      }));
+      return json_response({ ok: true, root, conflicts, duplicates, pendingMerges });
+    }
+    const conflicts = typeof domain.find_conflicts === "function" ? domain.find_conflicts(root) : [];
+    return json_response({ ok: true, root, conflicts, duplicates: [], pendingMerges: [] });
   } catch (exc: any) {
     return json_response({ ok: false, error: exc_str(exc) }, 500);
   }
