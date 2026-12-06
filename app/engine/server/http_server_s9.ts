@@ -710,16 +710,45 @@ export async function handle_evolution_set_mode(request: RequestLike): Promise<R
 
 // ── Handler: GET/PUT /api/evolution/loops (dream / distill / critic) ─────────
 export async function handle_evolution_get_loops(_request: RequestLike): Promise<ResponseLike> {
-  const { parse_loop_config, load_auto_loop_state } = await import("../auto_dream_distill.js");
+  const {
+    parse_loop_config,
+    load_auto_loop_state,
+    evaluate_loop_status,
+  } = await import("../auto_dream_distill.js");
   const { dbDir } = await import("../user_dirs.js");
   const { is_memory_write_enabled } = await import("../memory_write_gate.js");
-  const loops = parse_loop_config(SERVER_STATE._CONFIG || {});
+  const cfg = SERVER_STATE._CONFIG || {};
+  const loops = parse_loop_config(cfg);
   const state = load_auto_loop_state(dbDir());
+  const now_ms = Date.now();
+  const dreamSt = evaluate_loop_status({ kind: "dream", cfg, state, now_ms });
+  const distillSt = evaluate_loop_status({ kind: "distill", cfg, state, now_ms });
   return json_response({
     ...loops,
     writeEnabled: is_memory_write_enabled(),
     lastDreamAt: state.last_dream_ms ? Math.floor(state.last_dream_ms / 1000) : 0,
     lastDistillAt: state.last_distill_ms ? Math.floor(state.last_distill_ms / 1000) : 0,
+    projectStartAt: state.project_start_ms ? Math.floor(state.project_start_ms / 1000) : 0,
+    dreamStatus: {
+      run: dreamSt.decision.run,
+      reason: dreamSt.decision.reason,
+      nextDueAt: dreamSt.next_due_ms ? Math.floor(dreamSt.next_due_ms / 1000) : 0,
+    },
+    distillStatus: {
+      run: distillSt.decision.run,
+      reason: distillSt.decision.reason,
+      nextDueAt: distillSt.next_due_ms ? Math.floor(distillSt.next_due_ms / 1000) : 0,
+    },
+    runLog: (state.run_log || []).slice().reverse().slice(0, 20).map((e) => ({
+      at: Math.floor((e.at_ms || 0) / 1000),
+      kind: e.kind,
+      trigger: e.trigger,
+      title: e.title,
+      status: e.status,
+      reason: e.reason || "",
+      created: typeof e.created === "number" ? e.created : undefined,
+      summary: e.summary || "",
+    })),
     criticLog: (state.critic_log || []).slice().reverse().slice(0, 20).map((e) => ({
       at: Math.floor((e.at_ms || 0) / 1000),
       goalId: e.goal_id,
@@ -847,7 +876,7 @@ export async function handle_identity_put(request: RequestLike): Promise<Respons
   }
 }
 
-/** POST /api/evolution/run-loop — manual Dream or Distill pass (MiMo /dream /distill). */
+/** POST /api/evolution/run-loop — manual Dream or Distill pass. */
 export async function handle_evolution_run_loop(request: RequestLike): Promise<ResponseLike> {
   let body: any = {};
   try {
@@ -857,48 +886,128 @@ export async function handle_evolution_run_loop(request: RequestLike): Promise<R
   }
   const kind = String(body.kind || body.loop || "dream").trim().toLowerCase();
   if (kind !== "dream" && kind !== "distill") {
-    return json_response({ error: "kind must be dream|distill" }, 400);
+    return json_response({ ok: false, error: "kind must be dream|distill" }, 400);
   }
   const { is_memory_write_enabled } = await import("../memory_write_gate.js");
-  if (!is_memory_write_enabled()) {
-    return json_response({ error: "memory write-gate locked", skipped: true }, 409);
-  }
   const { dbDir } = await import("../user_dirs.js");
-  const { load_auto_loop_state, save_auto_loop_state } = await import("../auto_dream_distill.js");
+  const {
+    load_auto_loop_state,
+    save_auto_loop_state,
+    append_loop_run_ledger,
+  } = await import("../auto_dream_distill.js");
+  const dir = dbDir();
+
+  if (!is_memory_write_enabled()) {
+    try {
+      append_loop_run_ledger(dir, {
+        kind,
+        trigger: "manual",
+        status: "skipped",
+        reason: "write_gate",
+        summary: "memory write-gate locked",
+      });
+    } catch {
+      // fail-open
+    }
+    return json_response(
+      { ok: false, kind, skipped: true, reason: "write_gate", error: "memory write-gate locked" },
+      409,
+    );
+  }
+
   const ws = _evolution_workspace_root(request);
-  const state = load_auto_loop_state(dbDir());
 
   if (kind === "dream") {
     try {
       const { get_memory_layer } = await import("../memory_layer.js");
       const layer = get_memory_layer().for_root(ws || "");
       await layer.dream_consolidate();
-      state.last_dream_ms = Date.now();
-      save_auto_loop_state(dbDir(), state);
-      return json_response({ ok: true, kind: "dream", lastDreamAt: Math.floor(state.last_dream_ms / 1000) });
+      let reconciled: Record<string, unknown> | undefined;
+      try {
+        const { get_memory_domain } = await import("../memory_domain.js");
+        const { reconcile_after_dream } = await import("../memory_reconcile.js");
+        const rep = await reconcile_after_dream(get_memory_domain(), ws || "");
+        reconciled = {
+          expiredSwept: rep.expired_swept,
+          conflicts: rep.conflicts,
+          duplicates: rep.duplicates,
+          pendingMerges: rep.pending_merges,
+        };
+      } catch {
+        // fail-open
+      }
+      const doneAt = Date.now();
+      const state = load_auto_loop_state(dir);
+      state.last_dream_ms = doneAt;
+      save_auto_loop_state(dir, state);
+      append_loop_run_ledger(dir, {
+        at_ms: doneAt,
+        kind: "dream",
+        trigger: "manual",
+        status: "ok",
+        reason: "due",
+      });
+      return json_response({
+        ok: true,
+        kind: "dream",
+        lastDreamAt: Math.floor(doneAt / 1000),
+        reconciled,
+      });
     } catch (e: any) {
-      return json_response({ error: exc_str(e) }, 500);
+      const err = exc_str(e);
+      try {
+        append_loop_run_ledger(dir, {
+          kind: "dream",
+          trigger: "manual",
+          status: "failed",
+          summary: err,
+        });
+      } catch {
+        // fail-open
+      }
+      return json_response({ ok: false, kind: "dream", error: err }, 500);
     }
   }
 
   try {
     const evo = get_seam("evolution_module");
     if (!evo || typeof evo.get_evolution_engine !== "function") {
-      return json_response({ error: "evolution unavailable" }, 500);
+      return json_response({ ok: false, kind: "distill", error: "evolution unavailable" }, 500);
     }
     const engine = evo.get_evolution_engine(ws);
     const made = engine?.maybe_mine?.() || engine?.mine?.() || [];
     const created = Array.isArray(made) ? made.length : 0;
-    state.last_distill_ms = Date.now();
-    save_auto_loop_state(dbDir(), state);
+    const doneAt = Date.now();
+    const state = load_auto_loop_state(dir);
+    state.last_distill_ms = doneAt;
+    save_auto_loop_state(dir, state);
+    append_loop_run_ledger(dir, {
+      at_ms: doneAt,
+      kind: "distill",
+      trigger: "manual",
+      status: "ok",
+      reason: "due",
+      created,
+    });
     return json_response({
       ok: true,
       kind: "distill",
       created,
-      lastDistillAt: Math.floor(state.last_distill_ms / 1000),
+      lastDistillAt: Math.floor(doneAt / 1000),
     });
   } catch (e: any) {
-    return json_response({ error: exc_str(e) }, 500);
+    const err = exc_str(e);
+    try {
+      append_loop_run_ledger(dir, {
+        kind: "distill",
+        trigger: "manual",
+        status: "failed",
+        summary: err,
+      });
+    } catch {
+      // fail-open
+    }
+    return json_response({ ok: false, kind: "distill", error: err }, 500);
   }
 }
 

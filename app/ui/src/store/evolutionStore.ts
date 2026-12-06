@@ -16,8 +16,9 @@
  * claiming a rule is pending would be worse than one fetch.
  */
 import { create } from 'zustand'
-import { fetchJson, sendJson, API_BASE } from '@lib/api'
+import { fetchJson, sendJson, apiFetch, API_BASE } from '@lib/api'
 import { to_points, type MciPoint } from '@lib/mciSeries'
+import type { IntervalSkipReason } from '@lib/loopStatus'
 
 /** `off` short-circuits everything; the other two only shift the thresholds. */
 export type EvolutionMode = 'off' | 'cautious' | 'active'
@@ -132,6 +133,37 @@ export interface CriticLogEntry {
   issues: string[]
 }
 
+export interface LoopScheduleView {
+  run: boolean
+  reason: IntervalSkipReason | string
+  nextDueAt: number
+}
+
+export interface LoopRunLogEntry {
+  at: number
+  kind: 'dream' | 'distill'
+  trigger: 'auto' | 'manual'
+  title: string
+  status: 'ok' | 'skipped' | 'failed'
+  reason: string
+  created?: number
+  summary: string
+}
+
+export interface RunLoopOutcome {
+  ok: boolean
+  skipped?: boolean
+  reason?: IntervalSkipReason | string
+  created?: number
+  reconciled?: {
+    expiredSwept?: number
+    conflicts?: number
+    duplicates?: number
+    pendingMerges?: number
+  }
+  error?: string
+}
+
 export interface EvolutionLoops {
   dream: LoopBlock
   distill: LoopBlock
@@ -139,6 +171,10 @@ export interface EvolutionLoops {
   writeEnabled: boolean
   lastDreamAt: number
   lastDistillAt: number
+  projectStartAt: number
+  dreamStatus: LoopScheduleView
+  distillStatus: LoopScheduleView
+  runLog: LoopRunLogEntry[]
   criticLog: CriticLogEntry[]
 }
 
@@ -208,7 +244,7 @@ interface EvolutionState {
     distill?: Partial<LoopBlock>
     critic?: { mode: CriticMode }
   }) => Promise<void>
-  runLoop: (kind: 'dream' | 'distill') => Promise<{ ok: boolean; created?: number; error?: string }>
+  runLoop: (kind: 'dream' | 'distill') => Promise<RunLoopOutcome>
   fetchHistory: (limit?: number) => Promise<void>
   setMode: (mode: EvolutionMode) => Promise<void>
   /** `draft` overrides the machine-composed text when the user edited it. */
@@ -283,6 +319,10 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
     writeEnabled: true,
     lastDreamAt: 0,
     lastDistillAt: 0,
+    projectStartAt: 0,
+    dreamStatus: { run: false, reason: 'disabled', nextDueAt: 0 },
+    distillStatus: { run: false, reason: 'disabled', nextDueAt: 0 },
+    runLog: [],
     criticLog: [],
   },
   loopsSaving: false,
@@ -421,6 +461,29 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
           writeEnabled: d?.writeEnabled !== false,
           lastDreamAt: Number(d?.lastDreamAt ?? 0) || 0,
           lastDistillAt: Number(d?.lastDistillAt ?? 0) || 0,
+          projectStartAt: Number(d?.projectStartAt ?? 0) || 0,
+          dreamStatus: {
+            run: Boolean(d?.dreamStatus?.run),
+            reason: String(d?.dreamStatus?.reason || (d?.writeEnabled === false ? 'write_gate' : d?.dream?.auto ? 'due' : 'disabled')),
+            nextDueAt: Number(d?.dreamStatus?.nextDueAt ?? 0) || 0,
+          },
+          distillStatus: {
+            run: Boolean(d?.distillStatus?.run),
+            reason: String(d?.distillStatus?.reason || (d?.writeEnabled === false ? 'write_gate' : d?.distill?.auto ? 'due' : 'disabled')),
+            nextDueAt: Number(d?.distillStatus?.nextDueAt ?? 0) || 0,
+          },
+          runLog: Array.isArray(d?.runLog)
+            ? d.runLog.map((e: any) => ({
+                at: Number(e?.at ?? 0) || 0,
+                kind: (e?.kind === 'distill' ? 'distill' : 'dream') as 'dream' | 'distill',
+                trigger: (e?.trigger === 'auto' ? 'auto' : 'manual') as 'auto' | 'manual',
+                title: String(e?.title ?? ''),
+                status: (['ok', 'skipped', 'failed'].includes(String(e?.status)) ? e.status : 'ok') as 'ok' | 'skipped' | 'failed',
+                reason: String(e?.reason ?? ''),
+                created: typeof e?.created === 'number' ? e.created : undefined,
+                summary: String(e?.summary ?? ''),
+              }))
+            : [],
           criticLog: Array.isArray(d?.criticLog)
             ? d.criticLog.map((e: any) => ({
                 at: Number(e?.at ?? 0) || 0,
@@ -479,19 +542,31 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
   runLoop: async (kind) => {
     set({ loopRunning: kind })
     try {
-      const d = await sendJson<{ ok?: boolean; created?: number; error?: string }>(
-        `${API_BASE}/api/evolution/run-loop`,
-        'POST',
-        { kind },
-      )
+      const res = await apiFetch(`${API_BASE}/api/evolution/run-loop`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind }),
+      })
+      const d = await res.json().catch(() => ({}))
       await get().fetchLoops()
-      if (kind === 'distill') {
+      if (res.ok && kind === 'distill') {
         await get().fetchPending()
         await get().fetchHistory()
       }
       set({ loopRunning: null, errors: withoutError(get().errors, 'loops') })
-      if (d?.error) return { ok: false, error: d.error }
-      return { ok: true, created: Number(d?.created ?? 0) || 0 }
+      if (!res.ok || d?.skipped || d?.error) {
+        return {
+          ok: false,
+          skipped: Boolean(d?.skipped || res.status === 409),
+          reason: d?.reason ? String(d.reason) : (res.status === 409 ? 'write_gate' : undefined),
+          error: String(d?.error || `HTTP ${res.status}`),
+        }
+      }
+      return {
+        ok: true,
+        created: Number(d?.created ?? 0) || 0,
+        reconciled: d?.reconciled,
+      }
     } catch (e: any) {
       set((s) => ({
         loopRunning: null,

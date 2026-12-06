@@ -29,6 +29,11 @@ import {
   set_memory_write_disabled_from_config,
   _reset_write_gate,
 } from "../memory_write_gate.js";
+import {
+  handle_evolution_get_loops,
+  handle_evolution_run_loop,
+} from "../server/http_server_s9.js";
+import { SERVER_STATE, ROUTER_KEY } from "../server/http_server_keys.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -328,6 +333,60 @@ describe("system session titles, schedule evaluation, and run ledger", () => {
       if (prevTrajOff === undefined) delete process.env.OVOLVE_TRAJECTORY_OFF;
       else process.env.OVOLVE_TRAJECTORY_OFF = prevTrajOff;
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("exposes loop schedule status and enforces write_gate skip reason on run-loop", async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ovolve-s9-loops-"));
+    const prevHome = process.env.OVOLVE_HOME;
+    const prevCfg = SERVER_STATE._CONFIG;
+    process.env.OVOLVE_HOME = tmpHome;
+    SERVER_STATE._CONFIG = {
+      dream: { auto: true, interval_days: 7 },
+      distill: { auto: false, interval_days: 30 },
+      critic: { mode: "shadow" },
+    };
+    try {
+      const app = new Map<unknown, unknown>([[ROUTER_KEY, { workspace: tmpHome }]]);
+      const getReq: any = { query: { get: () => null }, app };
+
+      const r1 = await handle_evolution_get_loops(getReq);
+      expect(r1.status).toBe(200);
+      const b1 = typeof r1.body === "string" ? JSON.parse(r1.body) : r1.body;
+      expect(b1.dreamStatus.reason).toBe("project_too_young");
+      expect(b1.dreamStatus.nextDueAt).toBeGreaterThan(0);
+      expect(b1.distillStatus.reason).toBe("disabled");
+      expect(b1.distillStatus.nextDueAt).toBe(0);
+
+      // Lock write-gate and verify manual run-loop returns 409 with reason=write_gate and logs skip
+      set_memory_write_disabled_from_config({ memory: { disable_write: true } });
+      const runReq: any = {
+        query: { get: () => null },
+        app,
+        json: async () => ({ kind: "dream" }),
+      };
+      const r2 = await handle_evolution_run_loop(runReq);
+      expect(r2.status).toBe(409);
+      const b2 = typeof r2.body === "string" ? JSON.parse(r2.body) : r2.body;
+      expect(b2.skipped).toBe(true);
+      expect(b2.reason).toBe("write_gate");
+
+      const r3 = await handle_evolution_get_loops(getReq);
+      const b3 = typeof r3.body === "string" ? JSON.parse(r3.body) : r3.body;
+      expect(b3.writeEnabled).toBe(false);
+      expect(b3.dreamStatus.reason).toBe("write_gate");
+      expect(b3.runLog[0]).toMatchObject({
+        kind: "dream",
+        trigger: "manual",
+        status: "skipped",
+        reason: "write_gate",
+      });
+    } finally {
+      if (prevHome === undefined) delete process.env.OVOLVE_HOME;
+      else process.env.OVOLVE_HOME = prevHome;
+      SERVER_STATE._CONFIG = prevCfg;
+      _reset_write_gate();
+      fs.rmSync(tmpHome, { recursive: true, force: true });
     }
   });
 });

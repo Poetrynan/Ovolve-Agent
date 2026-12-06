@@ -8,15 +8,17 @@
  * 严格无 Emoji 设计。
  */
 import { useEffect, useRef, useState, useMemo } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   Sparkles, AlertCircle, X, Check, Ban, RefreshCw, FileText,
   Repeat, ChevronDown, ShieldCheck, ShieldAlert, Pencil, RotateCcw,
   CheckCircle2, Dna, CheckCheck, Inbox, BookOpen, Sliders, Search,
-  FolderTree, UserCheck, Globe, Wifi, XCircle, ArrowRight
+  FolderTree, UserCheck, Globe, Wifi, XCircle, ArrowRight, ArrowLeft, Settings2, Clock,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { readGate } from '@/lib/gateReport'
+import { describeCriticMode, describeSkipReason, formatNextDue } from '@/lib/loopStatus'
 import { Badge } from '@components/ui/badge'
 import { Button } from '@components/ui/button'
 import { Card, CardContent } from '@components/ui/card'
@@ -36,6 +38,9 @@ type PageTab = 'pending' | 'library' | 'settings'
 
 export default function EvolutionPage() {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const fromSettings = Boolean((location.state as { fromSettings?: boolean } | null)?.fromSettings)
   const [activeTab, setActiveTab] = useState<PageTab>('pending')
   const [searchQuery, setSearchQuery] = useState('')
   const [scopeFilter, setScopeFilter] = useState<'all' | 'AGENTS.md' | 'MEMORY.md'>('all')
@@ -233,6 +238,15 @@ export default function EvolutionPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate('/settings/personalization')}
+            className="rounded-lg h-8 px-2.5 text-xs font-medium border-border/80 bg-card shadow-2xs hover:bg-accent/40 gap-1.5 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            {fromSettings ? <ArrowLeft className="w-3.5 h-3.5" /> : <Settings2 className="w-3.5 h-3.5" />}
+            <span>{fromSettings ? t('settingsPage.backToSettings', '返回设置') : t('settingsPage.title', '设置')}</span>
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -585,183 +599,354 @@ export default function EvolutionPage() {
           </div>
 
           {/* Auto Dream / Distill / Critic */}
-          <div className="p-4 rounded-xl border border-border/80 bg-card shadow-2xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-              <div className="space-y-0.5 min-w-0">
-                <h3 className="text-xs font-bold tracking-tight text-foreground">后台自进化循环</h3>
-                <p className="text-[11px] text-muted-foreground">
-                  Dream 整合记忆提案；Distill 挖掘可复用习惯。自动触发默认关闭，写入锁开启时两者都会跳过。
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 text-xs"
-                  disabled={!!loopRunning || !loops.writeEnabled}
-                  onClick={async () => {
-                    const r = await runLoop('dream')
-                    flash(r.ok
-                      ? { tone: 'ok', text: '已手动跑完一轮 Dream 整合' }
-                      : { tone: 'warn', text: r.error || 'Dream 失败' })
-                  }}
-                >
-                  {loopRunning === 'dream' ? <RefreshCw className="w-3.5 h-3.5 animate-spin mr-1" /> : null}
-                  立即 Dream
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 text-xs"
-                  disabled={!!loopRunning || !loops.writeEnabled}
-                  onClick={async () => {
-                    const r = await runLoop('distill')
-                    flash(r.ok
-                      ? { tone: 'ok', text: `已手动 Distill，新增 ${r.created ?? 0} 条候选` }
-                      : { tone: 'warn', text: r.error || 'Distill 失败' })
-                  }}
-                >
-                  {loopRunning === 'distill' ? <RefreshCw className="w-3.5 h-3.5 animate-spin mr-1" /> : null}
-                  立即 Distill
-                </Button>
-              </div>
-            </div>
-            {errors.loops && (
-              <div className="text-xs text-destructive">{errors.loops}</div>
-            )}
-            {!loops.writeEnabled && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-400">
-                记忆写入已锁定（write-gate），自动 Dream / Distill 不会执行。
-              </div>
-            )}
-            <div className="flex items-center justify-between gap-3 py-1 border-t border-border/40">
-              <div className="min-w-0">
-                <div className="text-xs font-medium text-foreground">Auto Dream</div>
-                <div className="text-[11px] text-muted-foreground">
-                  按间隔整合记忆提案 · 上次{' '}
-                  {loops.lastDreamAt ? relativeTime(loops.lastDreamAt) : '从未'}
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <span>每</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={365}
-                    className="w-14 h-7 rounded-md border border-border/60 bg-background px-1.5 text-xs tabular-nums"
-                    defaultValue={loops.dream.interval_days}
-                    key={`dream-interval-${loops.dream.interval_days}`}
-                    disabled={loopsSaving}
-                    onBlur={(e) => {
-                      const n = Math.max(1, Math.min(365, Math.floor(Number(e.target.value) || 7)))
-                      if (n !== loops.dream.interval_days) void setLoops({ dream: { interval_days: n } })
-                    }}
-                    aria-label="Dream interval days"
-                  />
-                  <span>天</span>
-                </label>
-                <Switch
-                  checked={loops.dream.auto}
-                  disabled={loopsSaving || !loops.writeEnabled}
-                  onCheckedChange={(v) => void setLoops({ dream: { auto: v } })}
-                  aria-label="Auto Dream"
-                />
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-3 py-1 border-t border-border/40">
-              <div className="min-w-0">
-                <div className="text-xs font-medium text-foreground">Auto Distill</div>
-                <div className="text-[11px] text-muted-foreground">
-                  按间隔挖掘可复用习惯 · 上次{' '}
-                  {loops.lastDistillAt ? relativeTime(loops.lastDistillAt) : '从未'}
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <span>每</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={365}
-                    className="w-14 h-7 rounded-md border border-border/60 bg-background px-1.5 text-xs tabular-nums"
-                    defaultValue={loops.distill.interval_days}
-                    key={`distill-interval-${loops.distill.interval_days}`}
-                    disabled={loopsSaving}
-                    onBlur={(e) => {
-                      const n = Math.max(1, Math.min(365, Math.floor(Number(e.target.value) || 30)))
-                      if (n !== loops.distill.interval_days) void setLoops({ distill: { interval_days: n } })
-                    }}
-                    aria-label="Distill interval days"
-                  />
-                  <span>天</span>
-                </label>
-                <Switch
-                  checked={loops.distill.auto}
-                  disabled={loopsSaving || !loops.writeEnabled}
-                  onCheckedChange={(v) => void setLoops({ distill: { auto: v } })}
-                  aria-label="Auto Distill"
-                />
-              </div>
-            </div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-1 border-t border-border/40">
-              <div className="min-w-0 space-y-0.5">
-                <div className="text-xs font-medium text-foreground">完成前 Critic</div>
-                <div className="text-[11px] text-muted-foreground">
-                  shadow 只记账；enforce 会因 REVISE/REJECT 改写任务结局
-                </div>
-              </div>
-              <SegmentedControl
-                segments={[
-                  { id: 'off', label: '关闭' },
-                  { id: 'shadow', label: '影子' },
-                  { id: 'enforce', label: '强制' },
-                ] as Segment[]}
-                value={loops.critic.mode}
-                onChange={(v) => void setLoops({ critic: { mode: v as CriticMode } })}
-                layoutId="evolution-critic-mode"
-                className="self-start sm:self-center min-w-[180px]"
-              />
-            </div>
-            {loops.criticLog.length > 0 && (
-              <div className="border-t border-border/40 pt-3 space-y-2">
-                <div className="text-[11px] font-medium text-foreground">最近 Critic 裁决</div>
-                <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                  {loops.criticLog.slice(0, 8).map((e, i) => (
-                    <div
-                      key={`${e.at}-${e.goalId}-${i}`}
-                      className="flex items-start justify-between gap-2 rounded-lg border border-border/40 bg-muted/20 px-2.5 py-1.5 text-[11px]"
+          {(() => {
+            const dreamDue = formatNextDue(loops.dreamStatus.nextDueAt, loops.dream.auto)
+            const distillDue = formatNextDue(loops.distillStatus.nextDueAt, loops.distill.auto)
+            const dreamGate = describeSkipReason(loops.dreamStatus.reason)
+            const distillGate = describeSkipReason(loops.distillStatus.reason)
+            const criticInfo = describeCriticMode(loops.critic.mode)
+
+            const renderCountdown = (due: ReturnType<typeof formatNextDue>) => {
+              if (due.key === 'off') return t('evolutionPage.nextDue.off', due.fallbackZh)
+              if (due.key === 'due') return t('evolutionPage.nextDue.due', due.fallbackZh)
+              if (due.key === 'minutes') return t('evolutionPage.nextDue.minutes', { count: due.count, defaultValue: due.fallbackZh })
+              if (due.key === 'hours') return t('evolutionPage.nextDue.hours', { count: due.count, defaultValue: due.fallbackZh })
+              return t('evolutionPage.nextDue.days', { count: due.count, defaultValue: due.fallbackZh })
+            }
+
+            const gateToneCls = (tone: 'ok' | 'warn' | 'muted') =>
+              tone === 'ok'
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25'
+                : tone === 'warn'
+                ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                : 'bg-muted/70 text-muted-foreground border-border/60'
+
+            return (
+              <div className="p-4 rounded-xl border border-border/80 bg-card shadow-2xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <h3 className="text-xs font-bold tracking-tight text-foreground">
+                      {t('evolutionPage.loopsTitle', '后台自进化循环')}
+                    </h3>
+                    <p className="text-[11px] text-muted-foreground">
+                      {t('evolutionPage.loopsSubtitle', 'Dream 整合记忆提案；Distill 挖掘可复用习惯。自动触发默认关闭，写入锁开启时两者都会跳过。')}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs"
+                      disabled={!!loopRunning || !loops.writeEnabled}
+                      title={!loops.writeEnabled ? t('evolutionPage.skipDetail.write_gate', dreamGate.fallbackDetailZh) : undefined}
+                      onClick={async () => {
+                        const r = await runLoop('dream')
+                        if (r.ok) {
+                          const pendingReview = (r.reconciled?.conflicts ?? 0) + (r.reconciled?.pendingMerges ?? 0)
+                          flash({
+                            tone: 'ok',
+                            text: pendingReview > 0
+                              ? t('evolutionPage.dreamRanWithPending', {
+                                  count: pendingReview,
+                                  defaultValue: `已手动跑完一轮 Dream 整合（${pendingReview} 项合并/冲突待在「记忆设置」裁决）`,
+                                })
+                              : t('evolutionPage.dreamRanOk', '已手动跑完一轮 Dream 整合'),
+                          })
+                        } else if (r.skipped || r.reason) {
+                          const meta = describeSkipReason(r.reason)
+                          flash({
+                            tone: 'warn',
+                            text: `Dream 已跳过（${t(meta.labelKey, meta.fallbackLabelZh)}）：${t(meta.detailKey, meta.fallbackDetailZh)}`,
+                          })
+                        } else {
+                          flash({ tone: 'warn', text: r.error || 'Dream 失败' })
+                        }
+                      }}
                     >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <Badge
-                            variant="outline"
-                            className={cn(
-                              'text-[9px] px-1.5 py-0',
-                              e.verdict === 'SHIP' && 'text-emerald-600 border-emerald-500/30',
-                              e.verdict === 'REVISE' && 'text-amber-600 border-amber-500/30',
-                              e.verdict === 'REJECT' && 'text-destructive border-destructive/30',
-                            )}
-                          >
-                            {e.verdict || '—'}
-                          </Badge>
-                          <span className="text-muted-foreground font-mono truncate">
-                            {e.goalId.slice(0, 10) || 'goal'}
-                          </span>
-                        </div>
-                        {e.issues[0] && (
-                          <p className="text-muted-foreground truncate">{e.issues[0]}</p>
-                        )}
-                      </div>
-                      <span className="shrink-0 text-muted-foreground/70 font-mono">
-                        {e.at ? relativeTime(e.at) : '—'}
+                      {loopRunning === 'dream' ? <RefreshCw className="w-3.5 h-3.5 animate-spin mr-1" /> : null}
+                      {t('evolutionPage.runDreamNow', '立即 Dream')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs"
+                      disabled={!!loopRunning || !loops.writeEnabled}
+                      title={!loops.writeEnabled ? t('evolutionPage.skipDetail.write_gate', distillGate.fallbackDetailZh) : undefined}
+                      onClick={async () => {
+                        const r = await runLoop('distill')
+                        if (r.ok) {
+                          flash({
+                            tone: 'ok',
+                            text: t('evolutionPage.distillRanOk', {
+                              count: r.created ?? 0,
+                              defaultValue: `已手动 Distill，新增 ${r.created ?? 0} 条候选`,
+                            }),
+                          })
+                        } else if (r.skipped || r.reason) {
+                          const meta = describeSkipReason(r.reason)
+                          flash({
+                            tone: 'warn',
+                            text: `Distill 已跳过（${t(meta.labelKey, meta.fallbackLabelZh)}）：${t(meta.detailKey, meta.fallbackDetailZh)}`,
+                          })
+                        } else {
+                          flash({ tone: 'warn', text: r.error || 'Distill 失败' })
+                        }
+                      }}
+                    >
+                      {loopRunning === 'distill' ? <RefreshCw className="w-3.5 h-3.5 animate-spin mr-1" /> : null}
+                      {t('evolutionPage.runDistillNow', '立即 Distill')}
+                    </Button>
+                  </div>
+                </div>
+                {errors.loops && (
+                  <div className="text-xs text-destructive">{errors.loops}</div>
+                )}
+                {!loops.writeEnabled && (
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-400">
+                    {t('evolutionPage.writeGateBanner', '记忆写入已锁定（write_gate），自动与手动 Dream / Distill 都会跳过。可在「设置 → 记忆」解除只读锁。')}
+                  </div>
+                )}
+
+                {/* Auto Dream Row */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2 border-t border-border/40">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-medium text-foreground">Auto Dream</span>
+                      <Badge
+                        variant="outline"
+                        className={cn('text-[10px] px-1.5 py-0 rounded-md font-medium', gateToneCls(dreamGate.tone))}
+                        title={t(dreamGate.detailKey, dreamGate.fallbackDetailZh)}
+                      >
+                        {t(dreamGate.labelKey, dreamGate.fallbackLabelZh)}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground">
+                      <span>
+                        {t('evolutionPage.lastRunLabel', '上次')}:{' '}
+                        <strong className="font-medium text-foreground/80">
+                          {loops.lastDreamAt ? relativeTime(loops.lastDreamAt) : t('evolutionPage.neverRan', '从未')}
+                        </strong>
+                      </span>
+                      <span className="opacity-40">·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3 opacity-70" />
+                        {t('evolutionPage.nextDueLabel', '下次')}: {renderCountdown(dreamDue)}
                       </span>
                     </div>
-                  ))}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <span>{t('evolutionPage.everyPrefix', '每')}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        className="w-14 h-7 rounded-md border border-border/60 bg-background px-1.5 text-xs tabular-nums"
+                        defaultValue={loops.dream.interval_days}
+                        key={`dream-interval-${loops.dream.interval_days}`}
+                        disabled={loopsSaving}
+                        onBlur={(e) => {
+                          const n = Math.max(1, Math.min(365, Math.floor(Number(e.target.value) || 7)))
+                          if (n !== loops.dream.interval_days) void setLoops({ dream: { interval_days: n } })
+                        }}
+                        aria-label="Dream interval days"
+                      />
+                      <span>{t('evolutionPage.daysUnit', '天')}</span>
+                    </label>
+                    <Switch
+                      checked={loops.dream.auto}
+                      disabled={loopsSaving || !loops.writeEnabled}
+                      onCheckedChange={(v) => void setLoops({ dream: { auto: v } })}
+                      aria-label="Auto Dream"
+                    />
+                  </div>
                 </div>
+
+                {/* Auto Distill Row */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-2 border-t border-border/40">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-medium text-foreground">Auto Distill</span>
+                      <Badge
+                        variant="outline"
+                        className={cn('text-[10px] px-1.5 py-0 rounded-md font-medium', gateToneCls(distillGate.tone))}
+                        title={t(distillGate.detailKey, distillGate.fallbackDetailZh)}
+                      >
+                        {t(distillGate.labelKey, distillGate.fallbackLabelZh)}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground">
+                      <span>
+                        {t('evolutionPage.lastRunLabel', '上次')}:{' '}
+                        <strong className="font-medium text-foreground/80">
+                          {loops.lastDistillAt ? relativeTime(loops.lastDistillAt) : t('evolutionPage.neverRan', '从未')}
+                        </strong>
+                      </span>
+                      <span className="opacity-40">·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3 opacity-70" />
+                        {t('evolutionPage.nextDueLabel', '下次')}: {renderCountdown(distillDue)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <span>{t('evolutionPage.everyPrefix', '每')}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        className="w-14 h-7 rounded-md border border-border/60 bg-background px-1.5 text-xs tabular-nums"
+                        defaultValue={loops.distill.interval_days}
+                        key={`distill-interval-${loops.distill.interval_days}`}
+                        disabled={loopsSaving}
+                        onBlur={(e) => {
+                          const n = Math.max(1, Math.min(365, Math.floor(Number(e.target.value) || 30)))
+                          if (n !== loops.distill.interval_days) void setLoops({ distill: { interval_days: n } })
+                        }}
+                        aria-label="Distill interval days"
+                      />
+                      <span>{t('evolutionPage.daysUnit', '天')}</span>
+                    </label>
+                    <Switch
+                      checked={loops.distill.auto}
+                      disabled={loopsSaving || !loops.writeEnabled}
+                      onCheckedChange={(v) => void setLoops({ distill: { auto: v } })}
+                      aria-label="Auto Distill"
+                    />
+                  </div>
+                </div>
+
+                {/* Recent Dream / Distill Run Ledger */}
+                {loops.runLog.length > 0 && (
+                  <div className="border-t border-border/40 pt-3 space-y-2">
+                    <div className="text-[11px] font-medium text-foreground">
+                      {t('evolutionPage.runLedgerTitle', '最近 Dream / Distill 运行记录')}
+                    </div>
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                      {loops.runLog.slice(0, 8).map((entry, idx) => {
+                        const skipInfo = entry.reason ? describeSkipReason(entry.reason) : null
+                        return (
+                          <div
+                            key={`${entry.at}-${entry.kind}-${idx}`}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-border/40 bg-muted/20 px-2.5 py-1.5 text-[11px]"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  'text-[9px] px-1.5 py-0',
+                                  entry.status === 'ok' && 'text-emerald-600 border-emerald-500/30',
+                                  entry.status === 'skipped' && 'text-amber-600 border-amber-500/30',
+                                  entry.status === 'failed' && 'text-destructive border-destructive/30',
+                                )}
+                              >
+                                {entry.status === 'ok' ? '完成' : entry.status === 'skipped' ? '跳过' : '失败'}
+                              </Badge>
+                              <span className="font-medium text-foreground">
+                                {entry.title || (entry.kind === 'dream' ? 'Auto Dream' : 'Auto Distill')}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground/80">
+                                ({entry.trigger === 'auto' ? '自动' : '手动'})
+                              </span>
+                              {entry.status === 'skipped' && skipInfo && (
+                                <span className="text-amber-600 dark:text-amber-400 truncate">
+                                  · {t(skipInfo.labelKey, skipInfo.fallbackLabelZh)}
+                                </span>
+                              )}
+                              {entry.kind === 'distill' && typeof entry.created === 'number' && entry.status === 'ok' && (
+                                <span className="text-muted-foreground font-mono">
+                                  +{entry.created} 候选
+                                </span>
+                              )}
+                              {entry.status === 'failed' && entry.summary && (
+                                <span className="text-destructive truncate max-w-[240px]">{entry.summary}</span>
+                              )}
+                            </div>
+                            <span className="shrink-0 text-muted-foreground/70 font-mono">
+                              {entry.at ? relativeTime(entry.at) : '—'}
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Pre-completion Critic Mode + Plain-Language Explainer */}
+                <div className="space-y-2.5 pt-2 border-t border-border/40">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-xs font-medium text-foreground">
+                        {t('evolutionPage.criticTitle', '完成前 Critic 复核')}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {t('evolutionPage.criticSubtitle', '在目标标记完工之前，由独立评审核验交付证据')}
+                      </div>
+                    </div>
+                    <SegmentedControl
+                      segments={[
+                        { id: 'off', label: t('evolutionPage.criticMode.off', '关闭') },
+                        { id: 'shadow', label: t('evolutionPage.criticMode.shadow', '影子') },
+                        { id: 'enforce', label: t('evolutionPage.criticMode.enforce', '强制') },
+                      ] as Array<Segment<CriticMode>>}
+                      value={loops.critic.mode}
+                      onChange={(v) => void setLoops({ critic: { mode: v } })}
+                      layoutId="evolution-critic-mode"
+                      className="self-start sm:self-center min-w-[180px]"
+                    />
+                  </div>
+                  <div className="rounded-xl bg-muted/35 border border-border/50 p-3 text-xs text-muted-foreground leading-relaxed">
+                    <div className="text-foreground font-medium mb-0.5">
+                      {t(criticInfo.titleKey, criticInfo.fallbackTitleZh)}
+                    </div>
+                    <p className="text-[11px]">{t(criticInfo.descKey, criticInfo.fallbackDescZh)}</p>
+                  </div>
+                </div>
+
+                {loops.criticLog.length > 0 && (
+                  <div className="border-t border-border/40 pt-3 space-y-2">
+                    <div className="text-[11px] font-medium text-foreground">
+                      {t('evolutionPage.criticLedgerTitle', '最近 Critic 裁决')}
+                    </div>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {loops.criticLog.slice(0, 8).map((e, i) => (
+                        <div
+                          key={`${e.at}-${e.goalId}-${i}`}
+                          className="flex items-start justify-between gap-2 rounded-lg border border-border/40 bg-muted/20 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5">
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  'text-[9px] px-1.5 py-0',
+                                  e.verdict === 'SHIP' && 'text-emerald-600 border-emerald-500/30',
+                                  e.verdict === 'REVISE' && 'text-amber-600 border-amber-500/30',
+                                  e.verdict === 'REJECT' && 'text-destructive border-destructive/30',
+                                )}
+                              >
+                                {e.verdict || '—'}
+                              </Badge>
+                              <span className="text-muted-foreground font-mono truncate">
+                                {e.goalId.slice(0, 10) || 'goal'}
+                              </span>
+                            </div>
+                            {e.issues[0] && (
+                              <p className="text-muted-foreground truncate">{e.issues[0]}</p>
+                            )}
+                          </div>
+                          <span className="shrink-0 text-muted-foreground/70 font-mono">
+                            {e.at ? relativeTime(e.at) : '—'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            )
+          })()}
 
           {/* 习惯沉淀途径：双列对照卡片 */}
           <div className="space-y-2">
