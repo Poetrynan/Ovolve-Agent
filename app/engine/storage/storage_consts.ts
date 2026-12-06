@@ -76,6 +76,11 @@ export const MIGRATIONS: ReadonlyArray<
   ["0022_memory_hygiene", "memory hygiene batches: what was archived/pruned and why", "_mig_0022_memory_hygiene"],
   ["0023_workflow_patterns", "recurring workflow patterns distilled from run history", "_mig_0023_workflow_patterns"],
   ["0024_caller_call_id", "subagent runs remember the parent tool call that dispatched them", "_mig_0024_caller_call_id"],
+  [
+    "0025_capability_runs_and_memory_utility",
+    "capability probe runs, memory utility counters, and recall trace",
+    "_mig_0025_capability_runs_and_memory_utility",
+  ],
 ];
 
 /** The eight databases, one responsibility each. */

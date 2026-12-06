@@ -60,6 +60,56 @@ import { build_active_memory } from "./active_memory.js";
 import type { ActiveMemory, MemoryMeta } from "./active_memory.js";
 import { get_reflection_store } from "./reflection_engine.js";
 import type { MemoryEntryOpts } from "./storage/domains/memory.js";
+import { note_injected as _note_injected_mem_util } from "./memory_utility_loop.js";
+
+export {
+  note_injected,
+  take_injected,
+  attribute_turn_outcome,
+  apply_evidence_or_correction,
+} from "./memory_utility_loop.js";
+
+/** Candidate shape for optional LLM selective-recall (M2). */
+export interface SelectiveRecallCandidate {
+  id: string;
+  content: string;
+  type: string;
+  tier: string;
+}
+
+export interface SelectiveRecallConfig {
+  enabled: boolean;
+  min_candidates: number;
+  max_keep: number;
+  timeout_ms: number;
+}
+
+export const DEFAULT_SELECTIVE_RECALL: SelectiveRecallConfig = {
+  enabled: false,
+  min_candidates: 6,
+  max_keep: 5,
+  timeout_ms: 3000,
+};
+
+export type SelectiveRecallPicker = (args: {
+  query: string;
+  candidates: SelectiveRecallCandidate[];
+  max_keep: number;
+}) => Promise<string[] | null | undefined> | string[] | null | undefined;
+
+let _selective_picker: SelectiveRecallPicker | null = null;
+
+export function set_selective_recall_picker(fn: SelectiveRecallPicker | null): void {
+  _selective_picker = fn;
+}
+
+export function reset_selective_recall_picker_for_tests(): void {
+  _selective_picker = null;
+}
+
+export function get_selective_recall_picker(): SelectiveRecallPicker | null {
+  return _selective_picker;
+}
 
 // ---------------------------------------------------------------------------
 // Python-parity micro helpers
@@ -2282,6 +2332,20 @@ export class MemoryLayer {
             }
             // C1: count the recall so promotion can see load-bearing memories.
             this.note_recall(results);
+            if (session_id) {
+                const injIds: string[] = [];
+                for (const m of results) {
+                    const eid = m["id"];
+                    if (eid) injIds.push(String(eid));
+                }
+                if (injIds.length) {
+                    try {
+                        _note_injected_mem_util(session_id, injIds);
+                    } catch {
+                        // fail-open
+                    }
+                }
+            }
             const blocks: string[] = [];
             const now = Date.now() / 1000;
             for (const m of results) {

@@ -3061,6 +3061,37 @@ export async function handle_token_analytics(
   return json_response(analytics.snapshot()); // 源 5534
 }
 
+export async function handle_mci_history(
+  request: WebRequest,
+  seams: HttpS6Seams = resolve_http_s6_seams(),
+): Promise<WebResponse> {
+  void seams;
+  try {
+    const router = request.app.state.require(ROUTER_KEY);
+    const storage = py_getattr(router, "storage");
+    let points = 10;
+    let source: "goal" | "probe" | undefined;
+    if (request.query) {
+      const rawPoints = request.query.get("points");
+      if (rawPoints) {
+        const parsed = parseInt(rawPoints, 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          points = parsed;
+        }
+      }
+      const rawSource = request.query.get("source");
+      if (rawSource === "goal" || rawSource === "probe") {
+        source = rawSource;
+      }
+    }
+    const { get_mci_history } = await import("../capability_probe.js");
+    const history = get_mci_history(storage, points, source);
+    return json_response({ history, points, source: source ?? "all" });
+  } catch (exc) {
+    return json_response({ error: exc_str(exc), history: [] }, 500);
+  }
+}
+
 /* ─── Memory diagnostics & wiki adjudication (C1-C4) ────────────（源 5537–5546）
  * 【归属】这段横幅在段 S6 的区间尾（5547）之内、其下的 `handle_memory_diagnostics`
  * （5548）属 **S7** ⇒ 按 SEGMENTS 的分段边界照抄为注释，正文不移植（S7 批次认领）。

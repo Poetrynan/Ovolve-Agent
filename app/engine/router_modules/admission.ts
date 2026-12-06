@@ -82,6 +82,7 @@ import * as token_estimate from "../token_estimate.js";
 import { pyJsonDumps } from "../storage/storage_funcs.js";
 import type { WorktreeBinding } from "../storage/domains/sessions.js";
 import { INTERRUPT_NOTE_TYPE, INTERRUPT_NUDGE } from "./loop.js";
+import { open_trajectory } from "../trajectory.js";
 
 // The source's module-level import surface also pulls `MessageQueue` /
 // `get_message_queue` in, even though the mixin only reaches them through
@@ -475,6 +476,24 @@ export class RouterAdmissionMixin {
 
   get SOFT_LANDING_STEP(): number {
     return RouterAdmissionMixin.SOFT_LANDING_STEP;
+  }
+
+  _end_turn_trajectory(summary: Record<string, unknown> = {}): void {
+    try {
+      const t = this.trajectory;
+      if (t) {
+        t.end(summary);
+      }
+    } catch {
+      // fail-open
+    }
+    this.trajectory = null;
+    this._trajectory_compiled = false;
+    try {
+      this._trajectory_tool_t0?.clear?.();
+    } catch {
+      // fail-open
+    }
   }
 
   // ── 折叠预算 ─────────────────────────────────────────────────────────────
@@ -1960,6 +1979,7 @@ export class RouterAdmissionMixin {
     context = context || {};
     context["session_id"] = this.session_id;
     context["workspace_root"] = this.workspace;
+    context["user_message"] = user_message;
     // Wall-clock start for this turn. Used to compute end-to-end latency at
     // usage-record time; kept in context so a nested call (compaction,
     // steer) can't accidentally reset it by re-entering handle().
@@ -2159,6 +2179,53 @@ export class RouterAdmissionMixin {
     this._turn_seq = this.storage.seq_of_last_message(this.session_id);
     this.memory.touch();
 
+    if (!this.is_subagent) {
+      try {
+        const turn_id = String(context["turn_id"] || `turn_${this._turn_seq}`);
+        context["turn_id"] = turn_id;
+        const trajConfig: Record<string, unknown> = {};
+        if (this.max_agent_steps > 0) {
+          trajConfig.max_agent_steps = this.max_agent_steps;
+        }
+        try {
+          const comp = this.compactor;
+          if (comp) {
+            if (pyGetAttr(comp, "max_tokens", null) != null) {
+              trajConfig.compaction_max_tokens = pyGetAttr(comp, "max_tokens");
+            }
+            if (pyGetAttr(comp, "threshold", null) != null) {
+              trajConfig.compaction_threshold = pyGetAttr(comp, "threshold");
+            }
+          }
+        } catch {
+          // fail-open
+        }
+        this.trajectory = open_trajectory({
+          run_id: `${this.session_id}:${turn_id}`,
+          kind: "turn",
+          session_id: this.session_id,
+          goal_id: String(context["goal_id"] || ""),
+          turn_id,
+          workspace: this.workspace,
+          config: trajConfig,
+        });
+        this._trajectory_compiled = false;
+        this._trajectory_tool_t0?.clear?.();
+        try {
+          const hb = await import("../harness_budget.js");
+          if (this.storage && typeof this.storage.kvGet === "function") {
+            hb.configureHarnessBudget(this.storage, this.session_id, {
+              stepBudget: this.max_agent_steps > 0 ? this.max_agent_steps : undefined,
+            });
+          }
+        } catch {
+          // fail-open
+        }
+      } catch {
+        this.trajectory = null;
+      }
+    }
+
     // ── 两阶段确认的第二阶段 ──────────────────────────────────────────────
     // 上一回合可能停在一句「回复「同意」我就继续」上。那么这一句短回复是对那个
     // 问题的**回答**，不是新需求 —— 在这里对上号，确认流程才第一次真的闭环：
@@ -2239,6 +2306,7 @@ export class RouterAdmissionMixin {
 
     if (this._cancel_requested()) {
       await this._teardown_steer_inbox();
+      this._end_turn_trajectory({ status: "cancelled", cancelled: true, ok: false });
       return Result.failure("Cancelled before model loop");
     }
 
@@ -2535,25 +2603,66 @@ export class RouterAdmissionMixin {
 
     await this._teardown_steer_inbox();
 
+    const _turn_outcome = _cancelled
+      ? "cancelled"
+      : _incomplete
+        ? "incomplete"
+        : _needs_confirm
+          ? "waiting_user"
+          : _partial
+            ? "partial"
+            : !result.ok
+              ? "failed"
+              : "completed";
+    meta["turn_outcome"] = _turn_outcome;
+
+    try {
+      const isGoalTurn = Boolean(String(context["goal_id"] || "").trim());
+      if (!this.is_subagent && !isGoalTurn) {
+        const mul = await import("../memory_utility_loop.js");
+        const userText = String(context["user_message"] || "");
+        mul.apply_evidence_or_correction(this.storage, this.session_id, userText);
+        mul.attribute_turn_outcome(this.storage, this.session_id, _turn_outcome);
+      }
+    } catch {
+      // fail-open
+    }
+
+    this._end_turn_trajectory({
+      status: _turn_outcome,
+      ok: result.ok && !_cancelled && !_incomplete,
+      cancelled: _cancelled,
+      incomplete: _incomplete,
+      needs_confirmation: _needs_confirm,
+      usage: turn_usage,
+    });
+    try {
+      const hb = await import("../harness_budget.js");
+      if (this.storage && typeof this.storage.kvSet === "function" && turn_usage) {
+        const tokens = pyInt(dictGet(turn_usage, "tokens", 0));
+        const elapsed = ADMISSION_SEAMS.now() - Number(dictGet(context, "_turn_start", ADMISSION_SEAMS.now()));
+        hb.recordHarnessUsage(this.storage, this.session_id, {
+          tokens: tokens > 0 ? tokens : undefined,
+          timeSeconds: elapsed > 0 ? elapsed : undefined,
+        });
+      }
+    } catch {
+      // fail-open
+    }
+
     if (_cancelled) {
-      meta["turn_outcome"] = "cancelled";
       return Result.failure("已中断（用户点击了停止）", meta, { usage: turn_usage });
     } else if (_incomplete) {
-      meta["turn_outcome"] = "incomplete";
       return Result.failure(pyStr(pyGetAttr(result, "error", "") || "") || pyStr(output), meta,
         { usage: turn_usage });
     } else if (_needs_confirm) {
-      meta["turn_outcome"] = "waiting_user";
       return Result.success(output, meta, { usage: turn_usage });
     } else if (_partial) {
-      meta["turn_outcome"] = "partial";
       return Result.success(output, meta, { usage: turn_usage });
     } else if (!result.ok) {
-      meta["turn_outcome"] = "failed";
       return Result.failure(pyStr(pyGetAttr(result, "error", "") || "") || pyStr(output), meta,
         { usage: turn_usage });
     } else {
-      meta["turn_outcome"] = "completed";
       return Result.success(output, meta, { usage: turn_usage });
     }
   }

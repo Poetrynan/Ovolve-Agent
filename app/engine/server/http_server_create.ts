@@ -222,6 +222,7 @@ export const ROUTE_TABLE: readonly RouteSpec[] = [
   { m: "GET", p: "/api/artifacts", h: "handle_artifacts", seg: "S6", src: 5430, parse: "none", seams: ["app:ROUTER_KEY", "artifactIndex"] },
   { m: "GET", p: "/api/usage/stats", h: "handle_usage_stats", seg: "S6", src: 5455, parse: "none", seams: ["app:ROUTER_KEY"] },
   { m: "GET", p: "/api/token-analytics", h: "handle_token_analytics", seg: "S6", src: 5481, parse: "none", seams: ["tokenAnalytics"] },
+  { m: "GET", p: "/api/metrics/mci/history", h: "handle_mci_history", seg: "S6", src: 0, parse: "none", seams: ["app:ROUTER_KEY", "capabilityProbe"] },
   { m: "GET", p: "/api/memory/diagnostics", h: "handle_memory_diagnostics", seg: "S7", src: 5548, parse: "none", seams: ["app:ROUTER_KEY", "memoryLayer"] },
   { m: "POST", p: "/api/memory/reindex", h: "handle_memory_reindex", seg: "S7", src: 5621, parse: "none", seams: ["app:ROUTER_KEY"] },
   { m: "POST", p: "/api/memory/backfill", h: "handle_memory_backfill", seg: "S7", src: 5598, parse: "none", seams: ["app:ROUTER_KEY", "memoryLayer"] },
@@ -370,6 +371,7 @@ export type HandlerName =
   | "handle_learning_item_trace"
   | "handle_mailbox_drain"
   | "handle_mailbox_list"
+  | "handle_mci_history"
   | "handle_marketplace_catalog"
   | "handle_mcp_delete"
   | "handle_mcp_list"

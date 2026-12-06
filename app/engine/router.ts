@@ -933,6 +933,10 @@ export class Router {
     //: True when this Router is a spawned sub-agent (suppresses recursive
     //: ``task`` spawning and marks its turns as internal).
     this.is_subagent = false;
+    //: Per-turn trajectory writer (Wave1 harness); null when off or sub-agent turn.
+    this.trajectory = null;
+    this._trajectory_compiled = false;
+    this._trajectory_tool_t0 = new Map<string, number>();
     //: Personas this sub-agent may hand the task onward to. Empty → it is a
     //: leaf and `task` stays hidden. Populated by the sub-agent runtime from
     //: the persona definition, never by the model.

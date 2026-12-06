@@ -162,6 +162,7 @@ import {
   handle_artifacts,
   handle_usage_stats,
   handle_token_analytics,
+  handle_mci_history,
 } from "./http_server_s6.js";
 
 import {
@@ -331,9 +332,10 @@ export function buildHandlerRegistry(wsHandler?: WebSocketHandler): HandlerRegis
     handle_get_session_transcript,
     handle_get_session_log_info,
     handle_artifacts,
-    handle_usage_stats,
-    handle_token_analytics,
-    handle_memory_diagnostics,
+  handle_usage_stats,
+  handle_token_analytics,
+  handle_mci_history,
+  handle_memory_diagnostics,
     handle_memory_backfill,
     handle_memory_reindex,
     handle_memory_cache_clear,
@@ -1170,6 +1172,38 @@ export async function run_server(
     });
     server.once("error", reject);
   });
+
+  try {
+    const evolution = await import("../evolution.js");
+    evolution.configure_from_config(config, wsRoot);
+    evolution.attach_to_bus((router as { bus?: unknown }).bus);
+  } catch (e) {
+    console.log(`[evolution] wiring skipped: ${e instanceof Error ? e.message : e}`);
+  }
+
+  try {
+    const { start_nightly_evolution_heartbeat } = await import("../evolution_gepa_job.js");
+    if (start_nightly_evolution_heartbeat(router, config as Record<string, unknown>)) {
+      console.log("[evolution] nightly GEPA heartbeat started (default dry_run=true)");
+    }
+  } catch (e) {
+    console.log(`[evolution] nightly heartbeat skipped: ${e instanceof Error ? e.message : e}`);
+  }
+
+  try {
+    const ml_mod = await import("../memory_layer.js");
+    const srl = await import("../selective_recall_llm.js");
+    const picker = srl.make_selective_recall_picker(async (messages, maxTokens, temperature, system) => {
+      const llm = (router as { llm?: { chat?: Function } }).llm;
+      if (!llm || typeof llm.chat !== "function") {
+        throw new Error("no llm bound to router");
+      }
+      return await llm.chat(messages, maxTokens, temperature, system);
+    });
+    ml_mod.set_selective_recall_picker(picker);
+  } catch (e) {
+    console.log(`[memory] selective recall picker install skipped: ${e instanceof Error ? e.message : e}`);
+  }
 
   return server;
 }

@@ -1,7 +1,7 @@
 /**
- * migrations.ts — storage domain mixin: the 24 registered migration steps.
+ * migrations.ts — storage domain mixin: the 25 registered migration steps.
  *
- * Ported from `app/backend/storage.py` lines 998–1814 (_mig_0001 … _mig_0024).
+ * Ported from `app/backend/storage.py` lines 998–1814 (_mig_0001 … _mig_0025).
  *
  * Each step is written defensively: the first run on a pre-existing database
  * may find the change already present. Steps execute at most once per
@@ -45,6 +45,7 @@ export interface MigrationsDomainI {
   _mig_0022_memory_hygiene(): void;
   _mig_0023_workflow_patterns(): void;
   _mig_0024_caller_call_id(): void;
+  _mig_0025_capability_runs_and_memory_utility(): void;
 }
 
 export function applyMigrationsDomain(klass: typeof StorageBase): void {
@@ -547,5 +548,49 @@ export function applyMigrationsDomain(klass: typeof StorageBase): void {
     const s = self._db("sessions");
     s.execute("CREATE INDEX IF NOT EXISTS idx_subrun_caller ON subagent_runs(caller_call_id)");
     s.commit();
+  };
+
+  proto._mig_0025_capability_runs_and_memory_utility = function (
+    this: StorageBase & MigrationsDomainI
+  ): void {
+    const self = this;
+    const c = self._db("memory");
+    c.execute(`CREATE TABLE IF NOT EXISTS capability_probe_runs (
+            run_id TEXT PRIMARY KEY,
+            probe_id TEXT NOT NULL,
+            started_at REAL NOT NULL DEFAULT 0,
+            finished_at REAL NOT NULL DEFAULT 0,
+            gate_passed INTEGER,
+            first_try_pass INTEGER NOT NULL DEFAULT 0,
+            steps_used INTEGER NOT NULL DEFAULT 0,
+            tokens_used INTEGER NOT NULL DEFAULT 0,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            safety_violations INTEGER NOT NULL DEFAULT 0,
+            used_memory_ids TEXT NOT NULL DEFAULT '[]',
+            used_skill_ids TEXT NOT NULL DEFAULT '[]',
+            used_workflow_ids TEXT NOT NULL DEFAULT '[]',
+            workspace_snapshot TEXT NOT NULL DEFAULT ''
+        )`);
+    c.execute(
+      "CREATE INDEX IF NOT EXISTS idx_probe_runs ON capability_probe_runs(probe_id, started_at DESC)"
+    );
+    const utilityCols: [string, string][] = [
+      ["failure_count", "INTEGER NOT NULL DEFAULT 0"],
+      ["success_count", "INTEGER NOT NULL DEFAULT 0"],
+      ["quarantine_until", "REAL NOT NULL DEFAULT 0"],
+    ];
+    for (const [col, decl] of utilityCols) {
+      self._safe_add_column("memory", "memory_entries", col, decl);
+    }
+    c.execute(`CREATE TABLE IF NOT EXISTS memory_recall_trace (
+            trace_id TEXT PRIMARY KEY,
+            goal_id TEXT NOT NULL DEFAULT '',
+            memory_id TEXT NOT NULL,
+            recalled_at REAL NOT NULL DEFAULT 0
+        )`);
+    c.execute(
+      "CREATE INDEX IF NOT EXISTS idx_recall_trace_goal ON memory_recall_trace(goal_id, recalled_at DESC)"
+    );
+    c.commit();
   };
 }

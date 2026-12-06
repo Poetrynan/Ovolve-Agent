@@ -65,6 +65,16 @@ export interface MemoryDomainI {
   ): boolean;
   adjust_memory_confidence(eid: string, delta: number, opts?: { reason?: string }): number;
   confirm_memory(eid: string, opts?: { delta?: number }): boolean;
+  increment_memory_failure(memory_id: string, n?: number): number;
+  increment_memory_success(memory_id: string, n?: number): number;
+  get_memory_counts(memory_id: string): [number, number];
+  set_memory_quarantine(memory_id: string, until_ts: number): boolean;
+  record_memory_recall(
+    goal_id: string,
+    memory_id: string,
+    recalled_at?: number | null
+  ): string;
+  get_recalled_memory_ids_for_goal(goal_id: string): string[];
   sweep_expired_memories(root?: string | null): number;
   archive_memory(eid: string): void;
   list_memories_needing_review(root: string, limit?: number): JsonDict[];
@@ -741,6 +751,146 @@ export function applyMemoryDomain(klass: typeof StorageBase): void {
       self.adjust_memory_confidence(eid, delta, { reason: "confirmed" });
     }
     return true;
+  };
+
+  proto.increment_memory_failure = function (
+    this: StorageBase & MemoryDomainI,
+    memory_id: string,
+    n = 1
+  ): number {
+    const self = this;
+    const c = self._db("memory");
+    const row = c
+      .execute("SELECT failure_count FROM memory_entries WHERE id=?", [memory_id])
+      .fetchone() as Row | null;
+    if (row === null) {
+      return -1;
+    }
+    const cur = Math.trunc(Number(row["failure_count"] ?? 0) || 0);
+    const neo = cur + Math.trunc(Number(n ?? 0) || 0);
+    c.execute("UPDATE memory_entries SET failure_count=?, updated_at=? WHERE id=?", [
+      neo,
+      intSeconds(),
+      memory_id,
+    ]);
+    c.commit();
+    return neo;
+  };
+
+  proto.increment_memory_success = function (
+    this: StorageBase & MemoryDomainI,
+    memory_id: string,
+    n = 1
+  ): number {
+    const self = this;
+    const c = self._db("memory");
+    const row = c
+      .execute("SELECT success_count FROM memory_entries WHERE id=?", [memory_id])
+      .fetchone() as Row | null;
+    if (row === null) {
+      return -1;
+    }
+    const cur = Math.trunc(Number(row["success_count"] ?? 0) || 0);
+    const neo = cur + Math.trunc(Number(n ?? 0) || 0);
+    c.execute("UPDATE memory_entries SET success_count=?, updated_at=? WHERE id=?", [
+      neo,
+      intSeconds(),
+      memory_id,
+    ]);
+    c.commit();
+    return neo;
+  };
+
+  proto.get_memory_counts = function (
+    this: StorageBase & MemoryDomainI,
+    memory_id: string
+  ): [number, number] {
+    const self = this;
+    const row = self
+      ._db("memory")
+      .execute("SELECT failure_count, success_count FROM memory_entries WHERE id=?", [memory_id])
+      .fetchone() as Row | null;
+    if (row === null) {
+      return [-1, -1];
+    }
+    return [
+      Math.trunc(Number(row["failure_count"] ?? 0) || 0),
+      Math.trunc(Number(row["success_count"] ?? 0) || 0),
+    ];
+  };
+
+  proto.set_memory_quarantine = function (
+    this: StorageBase & MemoryDomainI,
+    memory_id: string,
+    until_ts: number
+  ): boolean {
+    const self = this;
+    const c = self._db("memory");
+    const row = c.execute("SELECT id FROM memory_entries WHERE id=?", [memory_id]).fetchone();
+    if (row === null) return false;
+    c.execute("UPDATE memory_entries SET quarantine_until=?, updated_at=? WHERE id=?", [
+      Number(until_ts),
+      intSeconds(),
+      memory_id,
+    ]);
+    c.commit();
+    return true;
+  };
+
+  proto.record_memory_recall = function (
+    this: StorageBase & MemoryDomainI,
+    goal_id: string,
+    memory_id: string,
+    recalled_at?: number | null
+  ): string {
+    if (!memory_id) {
+      return "";
+    }
+    const now = recalled_at == null ? Date.now() / 1000 : Number(recalled_at);
+    const trace_id = `tr_${uuidHex().slice(0, 12)}`;
+    try {
+      const c = this._db("memory");
+      c.execute(
+        "INSERT INTO memory_recall_trace (trace_id, goal_id, memory_id, recalled_at) VALUES (?, ?, ?, ?)",
+        [trace_id, String(goal_id || ""), String(memory_id), now]
+      );
+      c.commit();
+      return trace_id;
+    } catch (exc) {
+      console.error(`[storage] record_memory_recall failed: ${exc}`);
+      return "";
+    }
+  };
+
+  proto.get_recalled_memory_ids_for_goal = function (
+    this: StorageBase & MemoryDomainI,
+    goal_id: string
+  ): string[] {
+    if (!goal_id) {
+      return [];
+    }
+    try {
+      const rows = this._db("memory")
+        .execute(
+          `SELECT memory_id, MAX(recalled_at) AS last_at
+           FROM memory_recall_trace
+           WHERE goal_id = ?
+           GROUP BY memory_id
+           ORDER BY last_at DESC`,
+          [String(goal_id)]
+        )
+        .fetchall() as Row[];
+      const out: string[] = [];
+      for (const r of rows) {
+        if (r && r["memory_id"]) {
+          out.push(String(r["memory_id"]));
+        }
+      }
+      return out;
+    } catch (exc) {
+      console.error(`[storage] get_recalled_memory_ids_for_goal failed: ${exc}`);
+      return [];
+    }
   };
 
   proto.sweep_expired_memories = function (

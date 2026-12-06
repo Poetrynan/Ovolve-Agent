@@ -157,6 +157,8 @@ import { get_storage, PROCESS_GENERATION } from "./storage.js";
 import { GoalStatus, get_goal_manager } from "./goal_manager.js";
 import { EventType } from "./event_types.js";
 import * as verify_gate from "./verify_gate.js";
+import { open_trajectory, type TrajectoryWriter } from "./trajectory.js";
+import { record_run } from "./capability_probe.js";
 
 // ── python-semantics helpers (house style: file-local) ───────────────────────
 
@@ -1351,6 +1353,9 @@ export class GoalScheduler {
     _owners: Map<string, string> = new Map();
     /** 心跳任务：不断把 claim 的 lease_until 往前推。 */
     _heartbeats: Map<string, PyTask> = new Map();
+    /** goal_id → 本轮 worker 轨迹（Wave1 harness / MCI goal 源）。 */
+    _trajectories: Map<string, TrajectoryWriter> = new Map();
+    static _trajectory_warned = false;
     _running = false;
     _tick_task: PyTask | null = null;
 
@@ -1621,6 +1626,7 @@ export class GoalScheduler {
      * 无条件 `claimed_at=0` 正是这种抹法。
      */
     _finish_worker(goal_id: string): void {
+        this._close_goal_trajectory(goal_id);
         const hb = this._heartbeats.get(goal_id);
         this._heartbeats.delete(goal_id);
         if (hb !== undefined && !hb.done()) hb.cancel();
@@ -1696,6 +1702,71 @@ export class GoalScheduler {
                 if (pyTruth(row) && dictGet(row, "status") === QUEUED) {
                     this._spawn_worker(gid);
                 }
+            }
+        }
+    }
+
+    _open_goal_trajectory(goal_id: string, runId: string, workspace: string, row: JsonDict): void {
+        try {
+            const w = open_trajectory({
+                run_id: `${goal_id}:${runId}`,
+                kind: "goal",
+                goal_id,
+                session_id: pyStr(pyOr(this._session_of_goal(goal_id), "")),
+                workspace,
+                config: {
+                    max_iterations: dictGet(row, "max_iterations"),
+                    cost_cap_micros: dictGet(row, "cost_cap_micros"),
+                },
+            });
+            if (w) {
+                this._trajectories.set(goal_id, w);
+            }
+        } catch (exc: unknown) {
+            if (!GoalScheduler._trajectory_warned) {
+                GS_SEAMS.print(
+                    `[goal_scheduler] open trajectory failed: ${pyStr(exc)}`);
+                GoalScheduler._trajectory_warned = true;
+            }
+        }
+    }
+
+    _close_goal_trajectory(goal_id: string): void {
+        try {
+            const writer = this._trajectories.get(goal_id);
+            if (!writer) {
+                return;
+            }
+            this._trajectories.delete(goal_id);
+            const row = pyOr(this._storage.get_goal(goal_id), {}) as JsonDict;
+            const status = pyStr(pyOr(dictGet(row, "status"), ""));
+            writer.end({
+                goal_id,
+                status,
+                iteration: dictGet(row, "iteration"),
+            });
+            if (status !== GoalStatus.COMPLETED && status !== GoalStatus.FAILED_FINAL) {
+                return;
+            }
+            const category = pyStr(pyOr(dictGet(row, "category"), "unknown"));
+            const startedAt = dictGet(row, "started_at");
+            record_run(this._storage, {
+                probe_id: `goal:${category}`,
+                run_id: writer.run_id,
+                started_at: startedAt !== undefined && startedAt !== null ? startedAt : GS_SEAMS.now(),
+                finished_at: GS_SEAMS.now(),
+                gate_passed: status === GoalStatus.COMPLETED,
+                first_try_pass: false,
+                steps_used: pyInt(pyOr(dictGet(row, "iteration"), 0)),
+                tokens_used: pyInt(pyOr(dictGet(row, "tokens_used"), 0)),
+                latency_ms: 0,
+                safety_violations: 0,
+            });
+        } catch (exc: unknown) {
+            if (!GoalScheduler._trajectory_warned) {
+                GS_SEAMS.print(
+                    `[goal_scheduler] close trajectory failed: ${pyStr(exc)}`);
+                GoalScheduler._trajectory_warned = true;
             }
         }
     }
@@ -1938,6 +2009,7 @@ export class GoalScheduler {
             // 本轮 worker 调用 = 一个 run：技能经验与 USES 关系边都按它归因。
             // 重启续跑会铸新 run_id——恢复后的工作和断电前的工作不会混账。
             runId = GS_SEAMS.uuid4Hex().slice(0, 12);
+            this._open_goal_trajectory(goal_id, runId, workspace, row as JsonDict);
             // 合同预算覆盖（Phase 3）：合同声明优先于全局常量；0 表示沿用默认。
             let repairBudget = VERIFY_REPAIR_BUDGET;
             try {
