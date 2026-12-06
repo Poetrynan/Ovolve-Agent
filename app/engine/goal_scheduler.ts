@@ -159,6 +159,7 @@ import { EventType } from "./event_types.js";
 import * as verify_gate from "./verify_gate.js";
 import { open_trajectory, type TrajectoryWriter } from "./trajectory.js";
 import { record_run } from "./capability_probe.js";
+import { critic_config_from_config_file, run_critic_review, type CriticVerdict } from "./critic_review.js";
 
 // ── python-semantics helpers (house style: file-local) ───────────────────────
 
@@ -1924,6 +1925,63 @@ export class GoalScheduler {
         }
     }
 
+    /**
+     * Model-side critic. shadow records the verdict and leaves `passed` alone.
+     * enforce is applied by the caller. Fail-open: returns null.
+     */
+    async _critic_review(
+        goal_id: string,
+        row: JsonDict,
+        evidence: string,
+        router: RouterLike | null,
+        iteration: unknown,
+        maxIter: unknown,
+    ): Promise<CriticVerdict | null> {
+        try {
+            const cfg = critic_config_from_config_file();
+            if (cfg.mode === "off") return null;
+            const llm = pyGetAttr(router, "llm", null) as { chat?: Function; bind_scene?: Function } | null;
+            const critic = await run_critic_review(llm, {
+                goal_id,
+                description: pyStr(pyOr(dictGet(row, "description"), "")),
+                iteration: pyInt(pyOr(iteration, 0)),
+                max_iterations: pyInt(pyOr(maxIter, 0)),
+                model_claim: { evidence: evidence.slice(0, 2000) },
+                evidence_snippet: evidence,
+            }, cfg);
+            if (!critic) return null;
+            try {
+                this._trajectories.get(goal_id)?.emit("critic.review", {
+                    verdict: critic.verdict,
+                    issues: critic.issues,
+                    confidence: critic.confidence,
+                    mode: critic.mode,
+                    model_id: critic.model_id,
+                });
+            } catch {
+                // fail-open
+            }
+            try {
+                const emit = pyGetAttr(this._bus, "emit", null) as ((n: string, p: JsonDict) => unknown) | null;
+                if (typeof emit === "function") {
+                    await emit.call(this._bus, "critic_review", {
+                        goal_id,
+                        mode: critic.mode,
+                        verdict: critic.verdict,
+                        issues: critic.issues,
+                        confidence: critic.confidence,
+                    });
+                }
+            } catch {
+                // fail-open
+            }
+            return critic;
+        } catch (exc: unknown) {
+            GS_SEAMS.print(`[goal_scheduler] critic review failed: ${pyStr(exc)}`);
+            return null;
+        }
+    }
+
     /** 跑项目自己的检查。永不抛，也永不阻塞循环。 */
     async _machine_verify(workspace: unknown): Promise<JsonDict> {
         try {
@@ -2148,6 +2206,31 @@ export class GoalScheduler {
                     gate = await this._machine_verify(workspace);
                     if (pyTruth(dictGet(gate, "ran")) && !pyTruth(dictGet(gate, "passed"))) {
                         passed = false;
+                    }
+                }
+                if (passed) {
+                    const critic = await this._critic_review(
+                        goal_id,
+                        row as JsonDict,
+                        pyStr(evidence),
+                        router,
+                        iteration,
+                        max_iter,
+                    );
+                    if (critic && critic.mode === "enforce" && critic.verdict === "REJECT") {
+                        await this._fail(
+                            goal_id,
+                            `Critic REJECT: ${critic.issues.slice(0, 3).join("; ")}`,
+                        );
+                        return;
+                    }
+                    if (critic && critic.mode === "enforce" && critic.verdict === "REVISE") {
+                        passed = false;
+                        gate = {
+                            ran: true,
+                            passed: false,
+                            summary: `Critic REVISE: ${critic.issues.slice(0, 3).join("; ")}`,
+                        };
                     }
                 }
                 const gateRan = pyTruth(dictGet(gate, "ran"));
