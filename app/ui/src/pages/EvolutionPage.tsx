@@ -22,6 +22,7 @@ import { Button } from '@components/ui/button'
 import { Card, CardContent } from '@components/ui/card'
 import { SegmentedControl, type Segment } from '@components/ui/SegmentedControl'
 import { HabitProposalCard } from '@components/evolution/HabitProposalCard'
+import { MciTrendChart } from '@components/evolution/MciTrendChart'
 import { useEvolutionStore, type EvolutionMode, type Proposal } from '@store/evolutionStore'
 import { useApprovalsStore, type ApprovalSkillCandidate } from '@store/approvalsStore'
 import { useSkillStore } from '@store/skillStore'
@@ -41,6 +42,7 @@ export default function EvolutionPage() {
   const {
     mode, policy, pending, history, counts, loading, loaded, refreshing, mining,
     errors, busyIds, lastDecision,
+    mciGoal, mciProbe, mciLoading, mciErrors, fetchMciHistory,
     fetchPending, fetchMode, fetchHistory, setMode, decide, mine, undoProposal, clearError, dismissDecision,
   } = useEvolutionStore()
 
@@ -67,7 +69,9 @@ export default function EvolutionPage() {
     void fetchPending()
     void fetchHistory()
     void fetchApprovals()
-  }, [fetchMode, fetchPending, fetchHistory, fetchApprovals, activeWorkspace])
+    // MCI 曲线与工作区无关（metrics 是全局口径），但放进这里以便切换工作区时刷新。
+    void fetchMciHistory()
+  }, [fetchMode, fetchPending, fetchHistory, fetchApprovals, fetchMciHistory, activeWorkspace])
 
   useEffect(() => () => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current)
@@ -690,6 +694,17 @@ export default function EvolutionPage() {
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* MCI 两条曲线：进化到底有没有让能力变好，只能靠这条看。
+              放在累计数据概览之后、设置页末尾 —— 它是"结果"，不是"操作项"。 */}
+          <div className="pt-1">
+            <MciTrendChart
+              goal={mciGoal}
+              probe={mciProbe}
+              loading={mciLoading}
+              errors={mciErrors}
+            />
           </div>
         </div>
       )}

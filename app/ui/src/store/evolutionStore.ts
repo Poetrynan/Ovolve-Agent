@@ -17,6 +17,7 @@
  */
 import { create } from 'zustand'
 import { fetchJson, sendJson, API_BASE } from '@lib/api'
+import { to_points, type MciPoint } from '@lib/mciSeries'
 
 /** `off` short-circuits everything; the other two only shift the thresholds. */
 export type EvolutionMode = 'off' | 'cautious' | 'active'
@@ -155,6 +156,18 @@ interface EvolutionState {
   observations: Observation[]
   observationsLoaded: boolean
 
+  /** MCI 两条曲线的点集，已排序、已剔除半成品点。
+   *  **两条口径不能合并**：goal 来自真实任务终态，probe 来自固定题库自检，
+   *  样本语义不同，合并成一条线会让"任务难度波动"被读成"能力变化"。 */
+  mciGoal: MciPoint[]
+  mciProbe: MciPoint[]
+  mciLoading: boolean
+  mciLoaded: boolean
+  /** 单条口径失败时的错误。一条挂掉不影响另一条照常显示。 */
+  mciErrors: Partial<Record<'goal' | 'probe', string>>
+
+  fetchMciHistory: () => Promise<void>
+
   fetchObservations: () => Promise<void>
 
   fetchPending: () => Promise<void>
@@ -240,6 +253,42 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
   lastDecision: null,
   observations: [],
   observationsLoaded: false,
+
+  mciGoal: [],
+  mciProbe: [],
+  mciLoading: false,
+  mciLoaded: false,
+  mciErrors: {},
+
+  /**
+   * 拉 MCI 双曲线。
+   *
+   * 用 allSettled 而不是 all：goal 口径依赖真实任务跑过终态，新装环境通常为空；
+   * 若 goal 的 404/空响应把整个 all 拒掉，probe 那条本可以显示的曲线也会一起消失，
+   * 用户看到的会是"完全没数据"—— 一个错误的观察。
+   */
+  fetchMciHistory: async () => {
+    set({ mciLoading: true })
+    const one = async (source: 'goal' | 'probe') => {
+      const d = await fetchJson<{ ok?: boolean; history?: any[] }>(
+        `${API_BASE}/api/metrics/mci/history?source=${source}`,
+      )
+      return to_points(d?.history)
+    }
+    const [goalR, probeR] = await Promise.allSettled([one('goal'), one('probe')])
+
+    const errors: Partial<Record<'goal' | 'probe', string>> = {}
+    if (goalR.status === 'rejected') errors.goal = msg(goalR.reason)
+    if (probeR.status === 'rejected') errors.probe = msg(probeR.reason)
+
+    set({
+      mciGoal: goalR.status === 'fulfilled' ? goalR.value : get().mciGoal,
+      mciProbe: probeR.status === 'fulfilled' ? probeR.value : get().mciProbe,
+      mciErrors: errors,
+      mciLoading: false,
+      mciLoaded: true,
+    })
+  },
 
   fetchObservations: async () => {
     try {
