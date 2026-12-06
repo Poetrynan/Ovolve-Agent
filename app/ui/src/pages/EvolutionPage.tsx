@@ -43,7 +43,7 @@ export default function EvolutionPage() {
   const {
     mode, policy, pending, history, counts, loading, loaded, refreshing, mining,
     errors, busyIds, lastDecision,
-    loops, loopsSaving, fetchLoops, setLoops,
+    loops, loopsSaving, loopRunning, fetchLoops, setLoops, runLoop,
     mciGoal, mciProbe, mciLoading, mciErrors, fetchMciHistory,
     fetchPending, fetchMode, fetchHistory, setMode, decide, mine, undoProposal, clearError, dismissDecision,
   } = useEvolutionStore()
@@ -586,11 +586,45 @@ export default function EvolutionPage() {
 
           {/* Auto Dream / Distill / Critic */}
           <div className="p-4 rounded-xl border border-border/80 bg-card shadow-2xs space-y-4">
-            <div className="space-y-0.5">
-              <h3 className="text-xs font-bold tracking-tight text-foreground">后台自进化循环</h3>
-              <p className="text-[11px] text-muted-foreground">
-                Dream 整合记忆提案；Distill 挖掘可复用习惯。自动触发默认关闭，写入锁开启时两者都会跳过。
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <h3 className="text-xs font-bold tracking-tight text-foreground">后台自进化循环</h3>
+                <p className="text-[11px] text-muted-foreground">
+                  Dream 整合记忆提案；Distill 挖掘可复用习惯。自动触发默认关闭，写入锁开启时两者都会跳过。
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs"
+                  disabled={!!loopRunning || !loops.writeEnabled}
+                  onClick={async () => {
+                    const r = await runLoop('dream')
+                    flash(r.ok
+                      ? { tone: 'ok', text: '已手动跑完一轮 Dream 整合' }
+                      : { tone: 'warn', text: r.error || 'Dream 失败' })
+                  }}
+                >
+                  {loopRunning === 'dream' ? <RefreshCw className="w-3.5 h-3.5 animate-spin mr-1" /> : null}
+                  立即 Dream
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs"
+                  disabled={!!loopRunning || !loops.writeEnabled}
+                  onClick={async () => {
+                    const r = await runLoop('distill')
+                    flash(r.ok
+                      ? { tone: 'ok', text: `已手动 Distill，新增 ${r.created ?? 0} 条候选` }
+                      : { tone: 'warn', text: r.error || 'Distill 失败' })
+                  }}
+                >
+                  {loopRunning === 'distill' ? <RefreshCw className="w-3.5 h-3.5 animate-spin mr-1" /> : null}
+                  立即 Distill
+                </Button>
+              </div>
             </div>
             {errors.loops && (
               <div className="text-xs text-destructive">{errors.loops}</div>

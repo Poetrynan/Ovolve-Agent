@@ -1345,6 +1345,14 @@ function SkillCard({
                     Community
                   </Badge>
                 )}
+                {skill.category && (
+                  <Badge
+                    variant="outline"
+                    className="text-[9px] px-1.5 py-0 rounded-md font-normal text-muted-foreground border-border/50"
+                  >
+                    {skill.category}
+                  </Badge>
+                )}
                 {skill.version && (
                   <span className="text-[10px] font-mono text-muted-foreground/60">
                     v{skill.version.slice(0, 8)}

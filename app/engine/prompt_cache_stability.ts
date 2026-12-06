@@ -25,6 +25,14 @@ export const MEMORY_PATH_PLACEHOLDER =
   "- 用户画像：~/.ovolve/USER.md\n" +
   "本轮按需召回的记忆条目会带时间戳出现在最新用户消息之后的 <system-reminder> 中；以其为准，过期内容以当前代码为准。";
 
+export const SKILL_CATALOG_REMINDER_ENV = "OVOLVE_SKILL_CATALOG_REMINDER";
+
+/** Default ON. Set env to 0/false/off to keep the full skill catalogue inline in TOOLS. */
+export function skill_catalog_reminder_enabled(): boolean {
+  const v = String(process.env[SKILL_CATALOG_REMINDER_ENV] ?? "1").trim().toLowerCase();
+  return !(v === "0" || v === "false" || v === "off" || v === "no");
+}
+
 function _hash(s: string): string {
   return crypto.createHash("sha256").update(s, "utf-8").digest("hex").slice(0, 20);
 }

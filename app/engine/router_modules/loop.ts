@@ -756,6 +756,28 @@ export class RouterLoopMixin {
       messages.push({ role: "user", content: this._compose_user_content(msg, context) });
     }
 
+    // MiMo-style skill catalogue delta: keep TOOLS as a static placeholder and
+    // append <system-reminder> deltas onto the latest user message so the
+    // cached system prefix stays byte-stable across skill install/enable.
+    try {
+      const { skill_catalog_reminder_enabled, parse_catalog_entries } =
+        await import("../prompt_cache_stability.js");
+      if (skill_catalog_reminder_enabled() && this._skill_prefix_snapshot) {
+        let block = "";
+        try {
+          block = (await this.skills?.render_available_skills_prompt?.()) || "";
+        } catch {
+          block = "";
+        }
+        if (block) {
+          const catalog = parse_catalog_entries(block);
+          this._skill_prefix_snapshot.apply(messages, catalog);
+        }
+      }
+    } catch {
+      // fail-open: missing catalogue must not kill the turn
+    }
+
     // Plan 档执行轮：已批准方案的合同注入（缺口 B）。必须在 messages
     // 构建之后、MoA/工具目录之前——合同是本轮的根指令，优先级高于
     // 一切会诊与目录裁剪；meta_extra 经 context 落到终态 meta。

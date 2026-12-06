@@ -126,6 +126,7 @@ import { get_model_registry } from "./model_registry_impl.js";
 import { OutputGuard, get_output_guard } from "./output_guard.js";
 import { get_prompt_loader, LAYER_ORDER } from "./prompt_layers.js";
 import { get_stable_prefix_registry } from "./prompt_cache_planner.js";
+import { SessionPrefixSnapshot } from "./prompt_cache_stability.js";
 import { Result } from "./result.js";
 import {
   PermissionMode,
@@ -774,6 +775,8 @@ export class Router {
     //: 定时任务）也可以注册自己的静态脚手架，让缓存断点落在确切
     //: 字节边界而不是整块消息。
     this._stable_prefixes = ROUTER_SEAMS.promptCachePlannerModule().get_stable_prefix_registry();
+    //: Per-router skill-catalog reminder ledger (MiMo-style delta injection).
+    this._skill_prefix_snapshot = new SessionPrefixSnapshot();
     // Per-session, NOT singletons. The compactor accumulates read/modified
     // files and fold counters for one conversation; the queue is this
     // session's steer inbox. Sharing either one lets a fold triggered in

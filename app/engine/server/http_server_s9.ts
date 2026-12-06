@@ -776,6 +776,61 @@ export async function handle_evolution_set_loops(request: RequestLike): Promise<
   return json_response(loops);
 }
 
+/** POST /api/evolution/run-loop — manual Dream or Distill pass (MiMo /dream /distill). */
+export async function handle_evolution_run_loop(request: RequestLike): Promise<ResponseLike> {
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const kind = String(body.kind || body.loop || "dream").trim().toLowerCase();
+  if (kind !== "dream" && kind !== "distill") {
+    return json_response({ error: "kind must be dream|distill" }, 400);
+  }
+  const { is_memory_write_enabled } = await import("../memory_write_gate.js");
+  if (!is_memory_write_enabled()) {
+    return json_response({ error: "memory write-gate locked", skipped: true }, 409);
+  }
+  const { dbDir } = await import("../user_dirs.js");
+  const { load_auto_loop_state, save_auto_loop_state } = await import("../auto_dream_distill.js");
+  const ws = _evolution_workspace_root(request);
+  const state = load_auto_loop_state(dbDir());
+
+  if (kind === "dream") {
+    try {
+      const { get_memory_layer } = await import("../memory_layer.js");
+      const layer = get_memory_layer().for_root(ws || "");
+      await layer.dream_consolidate();
+      state.last_dream_ms = Date.now();
+      save_auto_loop_state(dbDir(), state);
+      return json_response({ ok: true, kind: "dream", lastDreamAt: Math.floor(state.last_dream_ms / 1000) });
+    } catch (e: any) {
+      return json_response({ error: exc_str(e) }, 500);
+    }
+  }
+
+  try {
+    const evo = get_seam("evolution_module");
+    if (!evo || typeof evo.get_evolution_engine !== "function") {
+      return json_response({ error: "evolution unavailable" }, 500);
+    }
+    const engine = evo.get_evolution_engine(ws);
+    const made = engine?.maybe_mine?.() || engine?.mine?.() || [];
+    const created = Array.isArray(made) ? made.length : 0;
+    state.last_distill_ms = Date.now();
+    save_auto_loop_state(dbDir(), state);
+    return json_response({
+      ok: true,
+      kind: "distill",
+      created,
+      lastDistillAt: Math.floor(state.last_distill_ms / 1000),
+    });
+  } catch (e: any) {
+    return json_response({ error: exc_str(e) }, 500);
+  }
+}
+
 // ── Module Helper: _claim_session_manager (7910–7922) ───────────────────────
 export function _claim_session_manager(): any {
   try {

@@ -384,17 +384,25 @@ export function MemorySettings() {
           </div>
 
           <div className="flex items-center gap-2">
-            {(total > 3 || query) && (
-              <div className="relative flex-1 min-w-0">
-                <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/60" />
-                <Input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t('memorySettings.searchPlaceholder')}
-                  className="h-8 pl-8 text-xs rounded-xl bg-background/50 border-border/40"
-                />
-              </div>
-            )}
+            <div className="relative flex-1 min-w-0">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/60" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('memorySettings.searchPlaceholder')}
+                className="h-8 pl-8 pr-8 text-xs rounded-xl bg-background/50 border-border/40"
+              />
+              {query ? (
+                <button
+                  type="button"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/70 hover:text-foreground"
+                  onClick={() => setQuery('')}
+                  aria-label={t('common.clear', '清除')}
+                >
+                  <X size={12} />
+                </button>
+              ) : null}
+            </div>
             {/* 状态筛选 Dropdown */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

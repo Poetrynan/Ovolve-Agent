@@ -18,6 +18,10 @@ import {
   save_plan_artifact,
 } from "../plan_artifact.js";
 import { wrap_untrusted } from "../active_memory.js";
+import {
+  SKILL_CATALOG_PLACEHOLDER,
+  skill_catalog_reminder_enabled,
+} from "../prompt_cache_stability.js";
 
 export const PROMPT_SEAMS = {
   get_plan_artifact: get_plan_artifact as (id: string) => any,
@@ -632,10 +636,16 @@ export class RouterPromptMixin {
     }
 
     // TOOLS layer: Stage 1 of progressive skill disclosure (B2).
+    // When skill-catalog reminders are on, keep only a static placeholder here
+    // and inject catalogue deltas onto the user message (prompt_cache_stability).
     let tools_block = ctx.available_skills_block || "";
     if (!tools_block) {
       try {
-        tools_block = this.skills?.render_available_skills_prompt?.() || "";
+        if (skill_catalog_reminder_enabled()) {
+          tools_block = SKILL_CATALOG_PLACEHOLDER;
+        } else {
+          tools_block = this.skills?.render_available_skills_prompt?.() || "";
+        }
       } catch {
         tools_block = ""; // a broken catalogue must not kill the turn
       }

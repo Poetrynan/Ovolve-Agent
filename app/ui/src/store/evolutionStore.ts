@@ -146,6 +146,7 @@ interface EvolutionState {
   policy: EvolutionPolicy
   loops: EvolutionLoops
   loopsSaving: boolean
+  loopRunning: 'dream' | 'distill' | null
   /** status === 'pending', ordered hits DESC — the review queue. */
   pending: Proposal[]
   /** How many proposals await review. Tracked separately from `pending.length`
@@ -197,6 +198,7 @@ interface EvolutionState {
     distill?: Partial<LoopBlock>
     critic?: { mode: CriticMode }
   }) => Promise<void>
+  runLoop: (kind: 'dream' | 'distill') => Promise<{ ok: boolean; created?: number; error?: string }>
   fetchHistory: (limit?: number) => Promise<void>
   setMode: (mode: EvolutionMode) => Promise<void>
   /** `draft` overrides the machine-composed text when the user edited it. */
@@ -273,6 +275,7 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
     lastDistillAt: 0,
   },
   loopsSaving: false,
+  loopRunning: null,
   pending: [],
   openCount: 0,
   history: [],
@@ -449,6 +452,31 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
         loopsSaving: false,
         errors: withError(s.errors, 'loops', msg(e)),
       }))
+    }
+  },
+
+  runLoop: async (kind) => {
+    set({ loopRunning: kind })
+    try {
+      const d = await sendJson<{ ok?: boolean; created?: number; error?: string }>(
+        `${API_BASE}/api/evolution/run-loop`,
+        'POST',
+        { kind },
+      )
+      await get().fetchLoops()
+      if (kind === 'distill') {
+        await get().fetchPending()
+        await get().fetchHistory()
+      }
+      set({ loopRunning: null, errors: withoutError(get().errors, 'loops') })
+      if (d?.error) return { ok: false, error: d.error }
+      return { ok: true, created: Number(d?.created ?? 0) || 0 }
+    } catch (e: any) {
+      set((s) => ({
+        loopRunning: null,
+        errors: withError(s.errors, 'loops', msg(e)),
+      }))
+      return { ok: false, error: msg(e) }
     }
   },
 
