@@ -1036,6 +1036,12 @@ export async function run_server(
   systemPrompt?: string,
   configPath?: string,
 ): Promise<http.Server> {
+  try {
+    const { hydrate_loop_config_defaults } = await import("../auto_dream_distill.js");
+    hydrate_loop_config_defaults(config as Record<string, unknown>);
+  } catch {
+    // fail-open
+  }
   SERVER_STATE._CONFIG = config;
   SERVER_STATE._CONFIG_PATH = configPath || "";
 

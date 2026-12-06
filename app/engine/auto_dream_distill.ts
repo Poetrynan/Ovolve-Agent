@@ -157,6 +157,45 @@ export function parse_loop_config(cfg: unknown): LoopConfig {
   };
 }
 
+/**
+ * Fill missing fresh-install defaults for `memory.disable_write`, `dream`,
+ * `distill`, and `critic` in-place without overriding user-configured values.
+ */
+export function hydrate_loop_config_defaults(
+  cfg: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!cfg || typeof cfg !== "object") return cfg;
+  const parsed = parse_loop_config(cfg);
+
+  const mem = _as_record(cfg["memory"]);
+  if (typeof mem["disable_write"] !== "boolean") {
+    mem["disable_write"] = false;
+  }
+  cfg["memory"] = mem;
+
+  const dream = _as_record(cfg["dream"]);
+  if (typeof dream["auto"] !== "boolean") dream["auto"] = parsed.dream.auto;
+  if (typeof dream["interval_days"] !== "number" || dream["interval_days"] <= 0) {
+    dream["interval_days"] = parsed.dream.interval_days;
+  }
+  cfg["dream"] = dream;
+
+  const distill = _as_record(cfg["distill"]);
+  if (typeof distill["auto"] !== "boolean") distill["auto"] = parsed.distill.auto;
+  if (typeof distill["interval_days"] !== "number" || distill["interval_days"] <= 0) {
+    distill["interval_days"] = parsed.distill.interval_days;
+  }
+  cfg["distill"] = distill;
+
+  const critic = _as_record(cfg["critic"]);
+  if (typeof critic["mode"] !== "string" || !critic["mode"].trim()) {
+    critic["mode"] = parsed.critic.mode;
+  }
+  cfg["critic"] = critic;
+
+  return cfg;
+}
+
 export function should_run_interval_job(input: {
   enabled: boolean;
   interval_days: number;

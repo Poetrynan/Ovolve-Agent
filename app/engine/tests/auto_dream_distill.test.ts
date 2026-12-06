@@ -16,6 +16,7 @@ import {
   clamp_interval_days,
   compute_next_due_ms,
   evaluate_loop_status,
+  hydrate_loop_config_defaults,
   is_system_session,
   load_auto_loop_state,
   parse_loop_config,
@@ -81,6 +82,40 @@ describe("parse_loop_config", () => {
     expect(cfg.dream).toEqual({ auto: true, interval_days: 3 });
     expect(cfg.distill).toEqual({ auto: true, interval_days: 14 });
     expect(cfg.critic.mode).toBe("enforce");
+  });
+
+  it("hydrates missing fresh-install defaults without clobbering overrides", () => {
+    const fresh: Record<string, unknown> = {};
+    hydrate_loop_config_defaults(fresh);
+    expect(fresh).toMatchObject({
+      memory: { disable_write: false },
+      dream: { auto: false, interval_days: 7 },
+      distill: { auto: false, interval_days: 30 },
+      critic: { mode: "shadow" },
+    });
+
+    const custom: Record<string, unknown> = {
+      memory: { enabled: true, disable_write: true },
+      dream: { auto: true, interval_days: 3 },
+      critic: { mode: "enforce" },
+    };
+    hydrate_loop_config_defaults(custom);
+    expect(custom).toMatchObject({
+      memory: { enabled: true, disable_write: true },
+      dream: { auto: true, interval_days: 3 },
+      distill: { auto: false, interval_days: 30 },
+      critic: { mode: "enforce" },
+    });
+  });
+
+  it("documents default loop and write-gate keys in config.example.json", () => {
+    const examplePath = path.resolve(import.meta.dirname, "..", "..", "config.example.json");
+    const parsed = JSON.parse(fs.readFileSync(examplePath, "utf8")) as Record<string, any>;
+    expect(parsed.memory?.disable_write).toBe(false);
+    expect(parsed.dream).toEqual({ auto: false, interval_days: 7 });
+    expect(parsed.distill).toEqual({ auto: false, interval_days: 30 });
+    expect(parsed.critic).toEqual({ mode: "shadow" });
+    expect(typeof parsed.evolution?.mode).toBe("string");
   });
 });
 

@@ -166,6 +166,59 @@
     "acceptEdited": "Accept edited",
     "reject": "Reject",
     "rejectHint": "Rejecting silences this signature for {{days}} days",
+    "loopsTitle": "Background Evolution Loops",
+    "loopsSubtitle": "Dream consolidates memory proposals; Distill mines reusable habits. Auto scheduling defaults off and skips while memory writes are locked.",
+    "runDreamNow": "Run Dream",
+    "runDistillNow": "Run Distill",
+    "dreamRanOk": "Manual Dream consolidation pass completed",
+    "dreamRanWithPending": "Manual Dream completed ({{count}} merge/conflict item(s) awaiting review in Memory settings)",
+    "distillRanOk": "Manual Distill completed, {{count}} new candidate(s) found",
+    "writeGateBanner": "Memory writes are locked (write_gate). Both automatic and manual Dream / Distill passes are skipped until unlocked in Settings → Memory.",
+    "lastRunLabel": "Last run",
+    "nextDueLabel": "Next due",
+    "neverRan": "Never",
+    "everyPrefix": "Every",
+    "daysUnit": "days",
+    "runLedgerTitle": "Recent Dream / Distill Runs",
+    "criticTitle": "Pre-completion Critic",
+    "criticSubtitle": "Independently reviews delivery evidence before a goal is marked complete",
+    "criticLedgerTitle": "Recent Critic Verdicts",
+    "criticMode": {
+      "off": "Off",
+      "shadow": "Shadow",
+      "enforce": "Enforce"
+    },
+    "criticExplain": {
+      "offTitle": "Off: no pre-completion critic review",
+      "offDesc": "Goals complete as soon as physical verification gates pass, without running an extra critic pass.",
+      "shadowTitle": "Shadow (recommended): record without blocking",
+      "shadowDesc": "Independently evaluates delivery evidence and logs verdicts below without changing the goal outcome — ideal for tuning confidence first.",
+      "enforceTitle": "Enforce: send back on REVISE or REJECT",
+      "enforceDesc": "Prevents a goal from closing when the critic finds missing evidence or gaps, asking the agent to fix them first."
+    },
+    "nextDue": {
+      "off": "Auto schedule off",
+      "due": "Due now (runs on next tick)",
+      "minutes": "in ~{{count}}m",
+      "hours": "in ~{{count}}h",
+      "days": "in ~{{count}}d"
+    },
+    "skipReason": {
+      "due": "Ready",
+      "disabled": "Auto off",
+      "write_gate": "Write locked",
+      "project_too_young": "Warming up",
+      "too_recent": "Cooling down",
+      "spawn_gap": "Throttled"
+    },
+    "skipDetail": {
+      "due": "Interval and write gate satisfied; scheduled for the next background check",
+      "disabled": "Automatic scheduling defaults off; use Run Now to trigger manually",
+      "write_gate": "Memory read-only lock (memory.disable_write) is active; auto and manual writes are skipped",
+      "project_too_young": "Project age has not reached the configured interval yet",
+      "too_recent": "Waiting for the configured interval to elapse since the last run",
+      "spawn_gap": "Recently triggered; waiting for the short spawn debounce window"
+    },
     "edit": "Edit",
     "donePreview": "Done",
     "edited": "Edited",
@@ -642,7 +695,12 @@
       "remove": "Remove plugin (does not delete files)",
       "skillCount": "skills {{n}}/{{total}}",
       "subagentCount": "subagents {{n}}/{{total}}",
-      "unsupported": "Manifest keys not supported yet, ignored: {{keys}}"
+      "unsupported": "Manifest keys not supported yet, ignored: {{keys}}",
+      "searchInstalled": "Search installed plugins, skills, or subagents...",
+      "searchStore": "Search plugin catalog...",
+      "tabInstalled": "Installed",
+      "tabStore": "Catalog",
+      "localInstallToggle": "Local import"
     },
     "mcp": {
       "desc": "MCP (Model Context Protocol) servers mount external tools into the agent's tool table. The config format is the same one common MCP clients use."
@@ -680,7 +738,20 @@
     "coreBadge": "● Built-in",
     "officialBadge": "Official",
     "communityBadge": "Community",
-    "noDescription": "No description"
+    "noDescription": "No description",
+    "scope": {
+      "all": "All",
+      "user": "User",
+      "project": "Project",
+      "plugin": "Plugin"
+    },
+    "groupUser": "User Skills",
+    "groupProject": "Project Skills",
+    "groupDirect": "Installed Locally",
+    "groupPluginPrefix": "From plugin",
+    "managePlugin": "Manage plugin",
+    "detailScope": "Scope",
+    "detailPath": "Local Path"
   },
   "settingsPage": {
     "tabs": {

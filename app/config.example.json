@@ -78,9 +78,24 @@
   },
   "memory": {
     "enabled": true,
+    "disable_write": false,
     "embedding_model": "text-embedding-3-small",
     "vector_db_path": "vectors.db",
     "max_memories": 10000
+  },
+  "dream": {
+    "auto": false,
+    "interval_days": 7
+  },
+  "distill": {
+    "auto": false,
+    "interval_days": 30
+  },
+  "critic": {
+    "mode": "shadow"
+  },
+  "evolution": {
+    "mode": "cautious"
   },
   "shadow": {
     "mode": "staged",

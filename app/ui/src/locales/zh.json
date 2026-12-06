@@ -428,6 +428,59 @@
     "acceptEdited": "采纳修改版",
     "reject": "暂不采纳",
     "rejectHint": "忽略后 {{days}} 天内不会再就同一建议提醒",
+    "loopsTitle": "后台自进化循环",
+    "loopsSubtitle": "Dream 整合记忆提案；Distill 挖掘可复用习惯。自动触发默认关闭，写入锁开启时两者都会跳过。",
+    "runDreamNow": "立即 Dream",
+    "runDistillNow": "立即 Distill",
+    "dreamRanOk": "已手动跑完一轮 Dream 整合",
+    "dreamRanWithPending": "已手动跑完一轮 Dream 整合（{{count}} 项合并/冲突待在「记忆设置」裁决）",
+    "distillRanOk": "已手动 Distill，新增 {{count}} 条候选",
+    "writeGateBanner": "记忆写入已锁定（write_gate），自动与手动 Dream / Distill 都会跳过。可在「设置 → 记忆」解除只读锁。",
+    "lastRunLabel": "上次",
+    "nextDueLabel": "下次",
+    "neverRan": "从未",
+    "everyPrefix": "每",
+    "daysUnit": "天",
+    "runLedgerTitle": "最近 Dream / Distill 运行记录",
+    "criticTitle": "完成前 Critic 复核",
+    "criticSubtitle": "在目标标记完工之前，由独立评审核验交付证据",
+    "criticLedgerTitle": "最近 Critic 裁决",
+    "criticMode": {
+      "off": "关闭",
+      "shadow": "影子",
+      "enforce": "强制"
+    },
+    "criticExplain": {
+      "offTitle": "关闭：不做完成前复核",
+      "offDesc": "目标通过物理验证后直接标记完成，不额外调用 Critic 复核。",
+      "shadowTitle": "影子模式（推荐）：只记录不拦停",
+      "shadowDesc": "目标完成前会独立评审交付证据并把结论记入下方台账，但不打断或改写任务结局，适合先观察准确度。",
+      "enforceTitle": "强制模式：不通过就退回修改",
+      "enforceDesc": "评审给出 REVISE 或 REJECT 时，会阻止目标直接完工并要求继续补齐证据或修复遗漏项。"
+    },
+    "nextDue": {
+      "off": "自动调度未开启",
+      "due": "已到期（下次心跳执行）",
+      "minutes": "约 {{count}} 分钟后",
+      "hours": "约 {{count}} 小时后",
+      "days": "约 {{count}} 天后"
+    },
+    "skipReason": {
+      "due": "已就绪",
+      "disabled": "自动已关",
+      "write_gate": "写入已锁定",
+      "project_too_young": "积累期未满",
+      "too_recent": "周期冷却中",
+      "spawn_gap": "节流保护"
+    },
+    "skipDetail": {
+      "due": "满足周期与写入条件，下次后台检查将执行",
+      "disabled": "自动触发默认关闭，可手动点击立即执行",
+      "write_gate": "记忆只读锁已开启（memory.disable_write），自动与手动写入都会跳过",
+      "project_too_young": "项目首次积累时长尚未达到设定周期，满周期后将首次运行",
+      "too_recent": "距上次运行尚未满间隔天数，到期后自动触发",
+      "spawn_gap": "刚刚触发过一次执行，短暂防抖后再允许下次调度"
+    },
     "edit": "微调建议",
     "donePreview": "完成预览",
     "edited": "已修改",
@@ -642,7 +695,12 @@
       "remove": "移除插件（不删除磁盘文件）",
       "skillCount": "技能 {{n}}/{{total}}",
       "subagentCount": "子 Agent {{n}}/{{total}}",
-      "unsupported": "清单里这些字段暂不支持，已忽略：{{keys}}"
+      "unsupported": "清单里这些字段暂不支持，已忽略：{{keys}}",
+      "searchInstalled": "搜索已安装插件、技能或子智能体...",
+      "searchStore": "搜索插件目录...",
+      "tabInstalled": "已安装",
+      "tabStore": "插件目录",
+      "localInstallToggle": "本地导入"
     },
     "mcp": {
       "desc": "MCP（Model Context Protocol）服务器把外部工具挂进 Agent 的工具表，配置格式与 常见 MCP 客户端 通用。"
@@ -680,7 +738,20 @@
     "coreBadge": "● 核心自有",
     "officialBadge": "官方认证",
     "communityBadge": "社区扩展",
-    "noDescription": "无详细描述"
+    "noDescription": "无详细描述",
+    "scope": {
+      "all": "全部",
+      "user": "用户",
+      "project": "项目",
+      "plugin": "插件提供"
+    },
+    "groupUser": "用户级技能",
+    "groupProject": "项目级技能",
+    "groupDirect": "本地已安装",
+    "groupPluginPrefix": "来自插件",
+    "managePlugin": "管理插件",
+    "detailScope": "作用域",
+    "detailPath": "本地路径"
   },
   "settingsPage": {
     "tabs": {
