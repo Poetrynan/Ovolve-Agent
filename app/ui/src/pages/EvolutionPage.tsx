@@ -723,6 +723,44 @@ export default function EvolutionPage() {
                 className="self-start sm:self-center min-w-[180px]"
               />
             </div>
+            {loops.criticLog.length > 0 && (
+              <div className="border-t border-border/40 pt-3 space-y-2">
+                <div className="text-[11px] font-medium text-foreground">最近 Critic 裁决</div>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {loops.criticLog.slice(0, 8).map((e, i) => (
+                    <div
+                      key={`${e.at}-${e.goalId}-${i}`}
+                      className="flex items-start justify-between gap-2 rounded-lg border border-border/40 bg-muted/20 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              'text-[9px] px-1.5 py-0',
+                              e.verdict === 'SHIP' && 'text-emerald-600 border-emerald-500/30',
+                              e.verdict === 'REVISE' && 'text-amber-600 border-amber-500/30',
+                              e.verdict === 'REJECT' && 'text-destructive border-destructive/30',
+                            )}
+                          >
+                            {e.verdict || '—'}
+                          </Badge>
+                          <span className="text-muted-foreground font-mono truncate">
+                            {e.goalId.slice(0, 10) || 'goal'}
+                          </span>
+                        </div>
+                        {e.issues[0] && (
+                          <p className="text-muted-foreground truncate">{e.issues[0]}</p>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-muted-foreground/70 font-mono">
+                        {e.at ? relativeTime(e.at) : '—'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 习惯沉淀途径：双列对照卡片 */}

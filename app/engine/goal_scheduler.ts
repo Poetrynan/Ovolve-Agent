@@ -1975,6 +1975,19 @@ export class GoalScheduler {
             } catch {
                 // fail-open
             }
+            try {
+                const { append_critic_ledger } = await import("./auto_dream_distill.js");
+                const { dbDir } = await import("./user_dirs.js");
+                append_critic_ledger(dbDir(), {
+                    goal_id,
+                    verdict: critic.verdict,
+                    mode: critic.mode,
+                    confidence: critic.confidence,
+                    issues: critic.issues,
+                });
+            } catch {
+                // fail-open
+            }
             return critic;
         } catch (exc: unknown) {
             GS_SEAMS.print(`[goal_scheduler] critic review failed: ${pyStr(exc)}`);

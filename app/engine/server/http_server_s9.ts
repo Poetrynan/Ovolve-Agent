@@ -720,6 +720,14 @@ export async function handle_evolution_get_loops(_request: RequestLike): Promise
     writeEnabled: is_memory_write_enabled(),
     lastDreamAt: state.last_dream_ms ? Math.floor(state.last_dream_ms / 1000) : 0,
     lastDistillAt: state.last_distill_ms ? Math.floor(state.last_distill_ms / 1000) : 0,
+    criticLog: (state.critic_log || []).slice().reverse().slice(0, 20).map((e) => ({
+      at: Math.floor((e.at_ms || 0) / 1000),
+      goalId: e.goal_id,
+      verdict: e.verdict,
+      mode: e.mode,
+      confidence: e.confidence,
+      issues: e.issues || [],
+    })),
   });
 }
 

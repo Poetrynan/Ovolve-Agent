@@ -123,6 +123,15 @@ export interface LoopBlock {
 }
 
 /** Dream / Distill auto schedules + Critic mode (server `/api/evolution/loops`). */
+export interface CriticLogEntry {
+  at: number
+  goalId: string
+  verdict: string
+  mode: string
+  confidence: number
+  issues: string[]
+}
+
 export interface EvolutionLoops {
   dream: LoopBlock
   distill: LoopBlock
@@ -130,6 +139,7 @@ export interface EvolutionLoops {
   writeEnabled: boolean
   lastDreamAt: number
   lastDistillAt: number
+  criticLog: CriticLogEntry[]
 }
 
 interface EvolutionState {
@@ -273,6 +283,7 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
     writeEnabled: true,
     lastDreamAt: 0,
     lastDistillAt: 0,
+    criticLog: [],
   },
   loopsSaving: false,
   loopRunning: null,
@@ -410,6 +421,16 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
           writeEnabled: d?.writeEnabled !== false,
           lastDreamAt: Number(d?.lastDreamAt ?? 0) || 0,
           lastDistillAt: Number(d?.lastDistillAt ?? 0) || 0,
+          criticLog: Array.isArray(d?.criticLog)
+            ? d.criticLog.map((e: any) => ({
+                at: Number(e?.at ?? 0) || 0,
+                goalId: String(e?.goalId ?? ''),
+                verdict: String(e?.verdict ?? ''),
+                mode: String(e?.mode ?? ''),
+                confidence: Number(e?.confidence ?? 0) || 0,
+                issues: Array.isArray(e?.issues) ? e.issues.map(String) : [],
+              }))
+            : [],
         },
         errors: withoutError(s.errors, 'loops'),
       }))

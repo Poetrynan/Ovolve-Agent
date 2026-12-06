@@ -39,11 +39,23 @@ export interface LoopConfig {
   critic: { mode: CriticMode };
 }
 
+export interface CriticLedgerEntry {
+  at_ms: number;
+  goal_id: string;
+  verdict: string;
+  mode: string;
+  confidence: number;
+  issues: string[];
+}
+
 export interface AutoLoopState {
   last_dream_ms: number | null;
   last_distill_ms: number | null;
   project_start_ms: number | null;
+  critic_log: CriticLedgerEntry[];
 }
+
+const CRITIC_LOG_CAP = 40;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -157,6 +169,7 @@ export function load_auto_loop_state(db_dir: string): AutoLoopState {
     last_dream_ms: null,
     last_distill_ms: null,
     project_start_ms: null,
+    critic_log: [],
   };
   try {
     const raw = JSON.parse(fs.readFileSync(auto_loop_state_path(db_dir), "utf8")) as Record<string, unknown>;
@@ -165,14 +178,38 @@ export function load_auto_loop_state(db_dir: string): AutoLoopState {
       const n = typeof v === "number" ? v : Number(v);
       return Number.isFinite(n) && n > 0 ? n : null;
     };
+    const log = Array.isArray(raw["critic_log"])
+      ? (raw["critic_log"] as CriticLedgerEntry[]).filter((e) => e && typeof e === "object")
+      : [];
     return {
       last_dream_ms: num("last_dream_ms"),
       last_distill_ms: num("last_distill_ms"),
       project_start_ms: num("project_start_ms") ?? Date.now(),
+      critic_log: log.slice(-CRITIC_LOG_CAP),
     };
   } catch {
     return { ...empty, project_start_ms: Date.now() };
   }
+}
+
+/** Append a critic verdict for the Evolution settings ledger. */
+export function append_critic_ledger(
+  db_dir: string,
+  entry: Omit<CriticLedgerEntry, "at_ms"> & { at_ms?: number },
+): void {
+  const state = load_auto_loop_state(db_dir);
+  state.critic_log = [
+    ...state.critic_log,
+    {
+      at_ms: entry.at_ms ?? Date.now(),
+      goal_id: String(entry.goal_id || ""),
+      verdict: String(entry.verdict || ""),
+      mode: String(entry.mode || "shadow"),
+      confidence: Number(entry.confidence) || 0,
+      issues: Array.isArray(entry.issues) ? entry.issues.map(String).slice(0, 8) : [],
+    },
+  ].slice(-CRITIC_LOG_CAP);
+  save_auto_loop_state(db_dir, state);
 }
 
 export function save_auto_loop_state(db_dir: string, state: AutoLoopState): void {

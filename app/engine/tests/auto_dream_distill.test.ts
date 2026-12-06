@@ -2,10 +2,15 @@
  * Auto Dream / Distill decision helpers (MiMo-style interval gates).
  */
 import { describe, it, expect, beforeEach } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import {
   DEFAULT_DREAM_INTERVAL_DAYS,
   DEFAULT_DISTILL_INTERVAL_DAYS,
+  append_critic_ledger,
   clamp_interval_days,
+  load_auto_loop_state,
   parse_loop_config,
   should_run_interval_job,
   should_auto_dream,
@@ -168,5 +173,25 @@ describe("should_auto_dream / should_auto_distill", () => {
       cfg: { dream: { auto: true, interval_days: 7 } },
     });
     expect(r).toEqual({ run: true, reason: "due" });
+  });
+});
+
+describe("append_critic_ledger", () => {
+  it("persists recent critic verdicts", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ovolve-loops-"));
+    try {
+      append_critic_ledger(dir, {
+        goal_id: "g1",
+        verdict: "SHIP",
+        mode: "shadow",
+        confidence: 0.9,
+        issues: [],
+      });
+      const st = load_auto_loop_state(dir);
+      expect(st.critic_log).toHaveLength(1);
+      expect(st.critic_log[0].verdict).toBe("SHIP");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
