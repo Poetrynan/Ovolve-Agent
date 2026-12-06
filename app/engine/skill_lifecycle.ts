@@ -63,6 +63,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { Result } from "./result.js";
+import { getSkillUsageTracker } from "./skill_usage.js";
 import { AtomicRuleSwapper } from "./atomic_rule_swapper.js";
 import { TrustLevel } from "./skill_loader.js";
 import type { SkillEntry } from "./skill_loader.js";
@@ -473,7 +474,47 @@ export function run_gates(
   }
 
   report["collision"] = collision;
+
+  const skillName = pyStrOr(dictGet(cand, "name"), "");
+  let usageCount = 0;
+  let successCount = 0;
+  let failureCount = 0;
+  try {
+    const stats = getSkillUsageTracker().getStats(skillName);
+    usageCount = stats?.usageCount ?? 0;
+    successCount = stats?.successCount ?? 0;
+    failureCount = stats?.failureCount ?? 0;
+  } catch {
+    // fail-open: missing usage ledger must not fail the gate
+  }
+  report["usage"] = {
+    ok: true,
+    usage: usageCount,
+    successCount,
+    failureCount,
+    turnCount: Math.max(1, usageCount),
+    detail: usageCount > 0
+      ? `真实使用 ${usageCount} 次（成功 ${successCount} / 失败 ${failureCount}）`
+      : "尚无使用记录（不阻断门禁）",
+  };
   return report;
+}
+
+/** Skills unused for `days` with a low success rate. Read-only. */
+export function find_retirement_candidates(days = 30): string[] {
+  const cutoff = Date.now() - days * 86400 * 1000;
+  const out: string[] = [];
+  try {
+    for (const [name, stats] of Object.entries(getSkillUsageTracker().allStats())) {
+      if ((stats.lastUsedAt || 0) > cutoff) continue;
+      const total = (stats.successCount || 0) + (stats.failureCount || 0);
+      const rate = total > 0 ? (stats.successCount || 0) / total : 0;
+      if (total === 0 || rate < 0.5) out.push(name);
+    }
+  } catch {
+    return [];
+  }
+  return out;
 }
 
 /** 跑全部门禁；全绿置 staged，任一失败留在 candidate 并附完整报告。 */

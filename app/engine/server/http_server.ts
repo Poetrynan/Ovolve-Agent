@@ -1201,6 +1201,11 @@ export async function run_server(
       return await llm.chat(messages, maxTokens, temperature, system);
     });
     ml_mod.set_selective_recall_picker(picker);
+    const mem = (config as { memory?: { selective_recall?: { enabled?: boolean } } }).memory;
+    const explicit = mem?.selective_recall?.enabled;
+    ml_mod.configure_selective_recall({
+      enabled: explicit === undefined ? true : Boolean(explicit),
+    });
   } catch (e) {
     console.log(`[memory] selective recall picker install skipped: ${e instanceof Error ? e.message : e}`);
   }

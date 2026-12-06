@@ -2465,6 +2465,13 @@ export class RouterAdmissionMixin {
         if (isDict(result.meta)) {
           (result.meta as any)["skill_experience_id"] = _exp_id;
         }
+        try {
+          const { getSkillUsageTracker } = await import("../skill_usage.js");
+          const latency = (ADMISSION_SEAMS.now() - Number(context["_turn_start"] || ADMISSION_SEAMS.now())) * 1000;
+          getSkillUsageTracker().recordInvocation(String(_inj["name"] || ""), Boolean(result.ok), latency);
+        } catch {
+          // fail-open
+        }
         const _rr = String(context["run_id"] || "");
         if (_rr) {
           this.storage.add_relation(

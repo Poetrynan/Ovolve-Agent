@@ -111,6 +111,89 @@ export function get_selective_recall_picker(): SelectiveRecallPicker | null {
   return _selective_picker;
 }
 
+let _selective_cfg: SelectiveRecallConfig = { ...DEFAULT_SELECTIVE_RECALL };
+
+/** Runtime switch. Defaults off until a picker is installed and config allows it. */
+export function configure_selective_recall(partial: Partial<SelectiveRecallConfig> = {}): SelectiveRecallConfig {
+  _selective_cfg = {
+    ..._selective_cfg,
+    ...partial,
+  };
+  return { ..._selective_cfg };
+}
+
+export function selective_recall_config(): SelectiveRecallConfig {
+  return { ..._selective_cfg };
+}
+
+export function should_select_candidates(
+  cfg: SelectiveRecallConfig,
+  candidateCount: number,
+): boolean {
+  if (!cfg?.enabled) return false;
+  const n = Number(candidateCount);
+  if (!Number.isFinite(n) || n <= 0) return false;
+  return n >= cfg.min_candidates;
+}
+
+/** null/undefined keepIds means "no opinion" — return the original set. */
+export function apply_selection(
+  candidates: JsonDict[],
+  keepIds: string[] | null | undefined,
+  maxKeep: number,
+): JsonDict[] {
+  if (!Array.isArray(keepIds)) return candidates;
+  const byId = new Map<string, JsonDict>();
+  for (const c of candidates) {
+    const id = String(c["id"] ?? "");
+    if (id) byId.set(id, c);
+  }
+  const cap = Math.max(0, Math.floor(Number(maxKeep) || 0));
+  const out: JsonDict[] = [];
+  const seen = new Set<string>();
+  for (const rawId of keepIds) {
+    if (out.length >= cap) break;
+    const id = String(rawId ?? "");
+    if (!id || seen.has(id)) continue;
+    const hit = byId.get(id);
+    if (!hit) continue;
+    seen.add(id);
+    out.push(hit);
+  }
+  return out;
+}
+
+const SELECTIVE_TIMEOUT_SENTINEL = "__selective_recall_timeout__";
+
+async function _await_with_timeout<T>(value: T | Promise<T>, ms: number): Promise<T> {
+  if (!value || typeof (value as { then?: unknown }).then !== "function") {
+    return value as T;
+  }
+  return await new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(SELECTIVE_TIMEOUT_SENTINEL));
+    }, ms);
+    (timer as { unref?: () => void }).unref?.();
+    Promise.resolve(value as Promise<T>).then(
+      (v) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Python-parity micro helpers
 // ---------------------------------------------------------------------------
@@ -1319,6 +1402,19 @@ export class MemoryLayer {
             context["memory_inject"] = inject;
         }
 
+        try {
+            const { get_identity_path, USER_FILE } = await import("./four_identities.js");
+            const profilePath = get_identity_path(this._root_dir || ".", USER_FILE);
+            if (fs.existsSync(profilePath)) {
+                const raw = fs.readFileSync(profilePath, "utf8").trim();
+                if (raw) {
+                    context["user_profile"] = `<user-profile>\n${raw.slice(0, 2400)}\n</user-profile>`;
+                }
+            }
+        } catch {
+            // fail-open: missing USER.md must not block the turn
+        }
+
         // ── C3: resilient recall with untrusted framing ──
         const evAny = event as Record<string, unknown>;
         const sidPick = pyTruth(payload["session_id"])
@@ -1337,11 +1433,22 @@ export class MemoryLayer {
                 ? evAny["branch_id"]
                 : "";
         const branch_id = pyStr(bidPick);
-        const [recalledRaw, meta] = await this.active_recall(message, 5, session_id, branch_id);
-        const recalled = recalledRaw;
+        let recalled = "";
+        try {
+            recalled = await this.selective_prefetch(message, 8, "", session_id, branch_id);
+        } catch {
+            recalled = "";
+        }
         if (recalled) {
             context["injected_memories"] = recalled;
-            context["_memory_meta"] = meta as unknown;
+            context["_memory_meta"] = { source: "selective_recall" };
+        } else {
+            const [recalledRaw, meta] = await this.active_recall(message, 5, session_id, branch_id);
+            recalled = recalledRaw;
+            if (recalled) {
+                context["injected_memories"] = recalled;
+                context["_memory_meta"] = meta as unknown;
+            }
         }
 
         // ── C4: wiki claims ──
@@ -1361,7 +1468,7 @@ export class MemoryLayer {
             /* swallow, like the source's except Exception */
         }
 
-        if (inject || recalled || wiki_block || pyTruth(gget(context, "reflections"))) {
+        if (inject || recalled || wiki_block || pyTruth(gget(context, "reflections")) || pyTruth(gget(context, "user_profile"))) {
             ev.modify?.({ ...payload, context: context });
         }
     }
@@ -3620,6 +3727,83 @@ export class MemoryLayer {
             budget_before: budget_before,
             budget_after: budget_after,
         };
+    }
+
+    /**
+     * When selective recall is enabled and a picker is installed, rerank a
+     * wider candidate set and keep only the picker-chosen rows as XML.
+     * Returns "" when the feature is off or below the candidate threshold
+     * so callers fall back to the existing recall path.
+     */
+    async selective_prefetch(
+        query: string,
+        limit: number = 8,
+        root: string = "",
+        session_id: string = "",
+        branch_id: string = "",
+    ): Promise<string> {
+        const cfg = selective_recall_config();
+        const picker = get_selective_recall_picker();
+        if (!cfg.enabled || !picker) return "";
+        try {
+            const actual_root = root || this._root_dir;
+            const keywords = this._extract_keywords(query);
+            const query_vec = this._embed_text(query);
+            const [resultsRaw] = this.storage.search_memory_hybrid(
+                actual_root,
+                query,
+                query_vec,
+                pyTruth(keywords) ? keywords : null,
+                Math.max(limit, cfg.min_candidates) * RECALL_CANDIDATE_MULTIPLIER,
+                undefined,
+                undefined,
+                session_id,
+                branch_id,
+            );
+            let results = this._rerank(resultsRaw ?? [], query_vec, Math.max(limit, cfg.min_candidates));
+            if (!should_select_candidates(cfg, results.length)) return "";
+            const candidates: SelectiveRecallCandidate[] = results.map((r) => ({
+                id: String(r["id"] ?? ""),
+                content: String(gget(r, "content", "")),
+                type: String(gget(r, "type", "fact")),
+                tier: String(gget(r, "tier", "")),
+            }));
+            let keep: string[] | null | undefined;
+            try {
+                keep = await _await_with_timeout(
+                    Promise.resolve(picker({
+                        query,
+                        candidates,
+                        max_keep: cfg.max_keep,
+                    })),
+                    cfg.timeout_ms,
+                );
+            } catch (exc) {
+                console.log(`[memory] selective recall fallback: ${exc instanceof Error ? exc.message : exc}`);
+                return "";
+            }
+            results = apply_selection(results, keep, cfg.max_keep);
+            if (!results.length) return "";
+            this.note_recall(results);
+            if (session_id) {
+                const ids = results.map((m) => String(m["id"] ?? "")).filter(Boolean);
+                if (ids.length) {
+                    try { _note_injected_mem_util(session_id, ids); } catch { /* fail-open */ }
+                }
+            }
+            const blocks: string[] = [];
+            for (const m of results) {
+                const scope = gget(m, "scope", "project");
+                const mem_type = gget(m, "type", "fact");
+                blocks.push(
+                    `<memory context="${pyStr(scope)}" type="${pyStr(mem_type)}" id="${pyStr(m["id"] ?? "")}">${pyStr(gget(m, "content", ""))}</memory>`,
+                );
+            }
+            return blocks.join("\n");
+        } catch (exc) {
+            console.log(`[memory] selective prefetch skipped: ${exc instanceof Error ? exc.message : exc}`);
+            return "";
+        }
     }
 }
 

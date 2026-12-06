@@ -564,6 +564,37 @@ export function start_nightly_evolution_heartbeat(
         const { dryRun } = resolve_dry_run(configured, enable);
         const report = await run_nightly_evolution(storage, ws, { dry_run: dryRun });
         console.log(`[evolution] nightly heartbeat (${report["status"]}): ${report["reason"]}`);
+        const memcleanOn = evoRaw["memclean_enabled"] !== false;
+        const miningOn = evoRaw["workflow_mining_enabled"] !== false;
+        if (memcleanOn) {
+          try {
+            const { get_identity_path, MEMORY_FILE } = await import("./four_identities.js");
+            const { condense_memory_file } = await import("./memory_condenser.js");
+            const memPath = get_identity_path(ws, MEMORY_FILE);
+            const condensed = condense_memory_file(memPath, false);
+            console.log(`[evolution] memclean: ${String((condensed as { status?: string }).status || "done")}`);
+          } catch (exc) {
+            console.log(`[evolution] memclean skipped: ${exc instanceof Error ? exc.message : exc}`);
+          }
+        }
+        if (miningOn) {
+          try {
+            const { mine_from_experiences } = await import("./workflow_miner.js");
+            const patterns = mine_from_experiences(storage, { lookback_days: 60 });
+            console.log(`[evolution] workflow mine: ${patterns.length} pattern(s)`);
+          } catch (exc) {
+            console.log(`[evolution] workflow mine skipped: ${exc instanceof Error ? exc.message : exc}`);
+          }
+          try {
+            const { find_retirement_candidates } = await import("./skill_lifecycle.js");
+            const stale = find_retirement_candidates(30);
+            if (stale.length) {
+              console.log(`[evolution] skill retirement candidates: ${stale.join(", ")}`);
+            }
+          } catch {
+            // fail-open
+          }
+        }
       } catch (exc) {
         console.log(`[evolution] nightly heartbeat failed (fail-open): ${exc instanceof Error ? exc.message : exc}`);
       }
