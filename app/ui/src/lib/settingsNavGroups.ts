@@ -5,7 +5,7 @@
 import type { SettingsNavGroup } from '@components/settings/SettingsNav'
 import {
   Palette, Bot, Shield, Brain, Gauge, EyeOff, Terminal, Layers, BarChart3,
-  FolderGit2, WandSparkles, Dna,
+  FolderGit2, WandSparkles, Dna, User,
 } from 'lucide-react'
 
 export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
@@ -21,6 +21,7 @@ export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
   {
     labelKey: 'settingsPage.groups.agent',
     items: [
+      { id: 'personalization', labelKey: 'settingsPage.navPersonalization', icon: User },
       { id: 'behavior', labelKey: 'settingsPage.tabs.behavior', icon: Gauge },
       { id: 'memory', labelKey: 'settingsPage.tabs.memory', icon: Brain },
       { id: 'context', labelKey: 'settingsPage.tabs.context', icon: Layers },

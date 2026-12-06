@@ -232,6 +232,8 @@ import {
   handle_evolution_get_loops,
   handle_evolution_set_loops,
   handle_evolution_run_loop,
+  handle_identity_get,
+  handle_identity_put,
   handle_browser_tabs,
   handle_browser_claim,
 } from "./http_server_s9.js";
@@ -403,6 +405,8 @@ export function buildHandlerRegistry(wsHandler?: WebSocketHandler): HandlerRegis
     handle_evolution_get_loops,
     handle_evolution_set_loops,
     handle_evolution_run_loop,
+    handle_identity_get,
+    handle_identity_put,
     handle_browser_tabs,
     handle_browser_claim,
     handle_websocket: (req: WebRequest): Promise<WebResponse> => {

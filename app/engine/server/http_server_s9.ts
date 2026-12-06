@@ -776,6 +776,69 @@ export async function handle_evolution_set_loops(request: RequestLike): Promise<
   return json_response(loops);
 }
 
+/** GET /api/identity?file=USER.md — read a workspace identity file (ZCode personalization). */
+export async function handle_identity_get(request: RequestLike): Promise<ResponseLike> {
+  const {
+    USER_FILE,
+    ALL_IDENTITY_FILES,
+    get_identity_path,
+    init_workspace_identities,
+  } = await import("../four_identities.js");
+  const file = String(request.query?.get?.("file") || USER_FILE).trim() || USER_FILE;
+  if (!(ALL_IDENTITY_FILES as readonly string[]).includes(file)) {
+    return json_response({ error: `bad file`, valid: [...ALL_IDENTITY_FILES] }, 400);
+  }
+  let ws = _evolution_workspace_root(request);
+  if (!ws) {
+    ws = py_str(py_dict_get(SERVER_STATE._CONFIG?.["workspace"] || {}, "root", ".")) || ".";
+  }
+  try {
+    init_workspace_identities(ws);
+    const p = get_identity_path(ws, file);
+    const fs = await import("node:fs");
+    const content = fs.readFileSync(p, "utf8");
+    return json_response({ file, path: p, content });
+  } catch (e: any) {
+    return json_response({ error: exc_str(e) }, 500);
+  }
+}
+
+/** PUT /api/identity — write USER.md / SOUL.md / IDENTITY.md content. */
+export async function handle_identity_put(request: RequestLike): Promise<ResponseLike> {
+  const {
+    USER_FILE,
+    ALL_IDENTITY_FILES,
+    get_identity_path,
+    init_workspace_identities,
+  } = await import("../four_identities.js");
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    return json_response({ error: "invalid JSON" }, 400);
+  }
+  const file = String(body.file || USER_FILE).trim() || USER_FILE;
+  if (!(ALL_IDENTITY_FILES as readonly string[]).includes(file)) {
+    return json_response({ error: `bad file`, valid: [...ALL_IDENTITY_FILES] }, 400);
+  }
+  if (typeof body.content !== "string") {
+    return json_response({ error: "content must be string" }, 400);
+  }
+  let ws = _evolution_workspace_root(request);
+  if (!ws) {
+    ws = py_str(py_dict_get(SERVER_STATE._CONFIG?.["workspace"] || {}, "root", ".")) || ".";
+  }
+  try {
+    init_workspace_identities(ws);
+    const p = get_identity_path(ws, file);
+    const fs = await import("node:fs");
+    fs.writeFileSync(p, body.content, "utf8");
+    return json_response({ ok: true, file, path: p, content: body.content });
+  } catch (e: any) {
+    return json_response({ error: exc_str(e) }, 500);
+  }
+}
+
 /** POST /api/evolution/run-loop — manual Dream or Distill pass (MiMo /dream /distill). */
 export async function handle_evolution_run_loop(request: RequestLike): Promise<ResponseLike> {
   let body: any = {};

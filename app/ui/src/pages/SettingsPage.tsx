@@ -27,6 +27,7 @@ import { DensitySelector } from '@components/chat/DensitySelector'
 import { ProviderSettings } from '@components/settings/ProviderSettings'
 import { UtilityModelSettings } from '@components/settings/UtilityModelSettings'
 import { MemorySettings } from '@components/settings/MemorySettings'
+import { PersonalizationSettings } from '@components/settings/PersonalizationSettings'
 import { MemoryDiagnostics } from '@components/settings/MemoryDiagnostics'
 import { WikiClaims } from '@components/settings/WikiClaims'
 import { HooksSettings } from '@components/settings/HooksSettings'
@@ -77,7 +78,7 @@ const RULE_SCOPE_LABEL: Record<string, string> = {
 
 type SectionId =
   | 'general' | 'guide' | 'models' | 'permissions' | 'privacy'
-  | 'behavior' | 'memory' | 'context' | 'hooks' | 'worktree' | 'usage'
+  | 'personalization' | 'behavior' | 'memory' | 'context' | 'hooks' | 'worktree' | 'usage'
 
 /** Feature pages that MOVED out of Settings to their own top-level routes.
  *  A stale `/settings/skills` link (bookmark, old nudge) should land on the
@@ -391,7 +392,7 @@ function PermissionsOverviewGroup() {
   )
 }
 
-const ALL_SECTIONS = ['general', 'models', 'permissions', 'privacy', 'behavior', 'memory', 'context', 'hooks', 'worktree', 'usage']
+const ALL_SECTIONS = ['general', 'models', 'permissions', 'privacy', 'personalization', 'behavior', 'memory', 'context', 'hooks', 'worktree', 'usage']
 
 /**
  * 搜索与出站（Handoff 后续批）：工具内置 HTTP 请求（搜索/网页抓取）的
@@ -1232,6 +1233,18 @@ export default function SettingsPage() {
                   }
                 />
               </SettingGroup>
+            </SettingSection>
+          )}
+
+          {active === 'personalization' && (
+            <SettingSection
+              title={t('settingsPage.navPersonalization', '个性化')}
+              description={t(
+                'settingsPage.personalizationSectionDesc',
+                '编辑工作区用户画像，让 Agent 记住你的偏好与称呼。',
+              )}
+            >
+              <PersonalizationSettings />
             </SettingSection>
           )}
 

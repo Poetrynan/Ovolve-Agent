@@ -280,6 +280,8 @@ export const ROUTE_TABLE: readonly RouteSpec[] = [
   { m: "GET", p: "/api/evolution/loops", h: "handle_evolution_get_loops", seg: "S9", src: 0, parse: "none", seams: ["evolution", "SERVER_STATE._CONFIG"] },
   { m: "PUT", p: "/api/evolution/loops", h: "handle_evolution_set_loops", seg: "S9", src: 0, parse: "json=await request.json() / except -> 400 invalid JSON", seams: ["SERVER_STATE._CONFIG", "evolution"] },
   { m: "POST", p: "/api/evolution/run-loop", h: "handle_evolution_run_loop", seg: "S9", src: 0, parse: "json=await request.json() / except -> {}", seams: ["evolution", "memory"] },
+  { m: "GET", p: "/api/identity", h: "handle_identity_get", seg: "S9", src: 0, parse: "none", seams: ["four_identities"] },
+  { m: "PUT", p: "/api/identity", h: "handle_identity_put", seg: "S9", src: 0, parse: "json=await request.json() / except -> 400", seams: ["four_identities"] },
   { m: "GET", p: "/api/sessions/{id}/learning", h: "handle_session_learning", seg: "S5", src: 3932, parse: "none", seams: ["memoryDomain", "skillLoader", "storage"] },
   { m: "POST", p: "/api/learning-items/{id}/{action}", h: "handle_learning_item_action", seg: "S5", src: 4005, parse: "json=await request.json() / except Exception -> {}", seams: ["learningService", "storage"] },
   { m: "GET", p: "/api/learning-items/{id}/trace", h: "handle_learning_item_trace", seg: "S5", src: 4102, parse: "none", seams: ["scopeGuard", "storage"] },
@@ -334,6 +336,8 @@ export type HandlerName =
   | "handle_evolution_get_loops"
   | "handle_evolution_set_loops"
   | "handle_evolution_run_loop"
+  | "handle_identity_get"
+  | "handle_identity_put"
   | "handle_evolution_undo"
   | "handle_evolution_undo_list"
   | "handle_feishu_webhook"

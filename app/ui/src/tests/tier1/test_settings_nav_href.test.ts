@@ -6,6 +6,7 @@ describe('SETTINGS_NAV_GROUPS agent cluster', () => {
     const agent = SETTINGS_NAV_GROUPS.find((g) => g.labelKey === 'settingsPage.groups.agent')
     expect(agent).toBeTruthy()
     const ids = agent!.items.map((i) => i.id)
+    expect(ids[0]).toBe('personalization')
     expect(ids).toContain('memory')
     expect(ids).toContain('skills')
     expect(ids).toContain('evolution')
