@@ -136,6 +136,7 @@ import { Result } from "./result.js";
 import { get_storage } from "./storage.js";
 import { get_skill_loader } from "./skill_loader.js";
 import { get_tool_registry, ToolDef } from "./tools.js";
+import { getSkillUsageTracker } from "./skill_usage.js";
 import { PY_WORD_CLASS } from "./py_unidata.js";
 
 // ── python-semantics helpers (house style: file-local) ───────────────────────
@@ -630,6 +631,12 @@ export class Recommender {
             // Trust nudges enabled/own skills slightly ahead of untrusted ones.
             if (pyGetCall(s, "trust") === "own") score += 0.05;
             if (pyGetCall(s, "status") === "disabled") score -= 0.1;
+            try {
+                const usage = getSkillUsageTracker().getStats(String(pyGetCall(s, "name", "")))?.usageCount ?? 0;
+                if (usage > 0) score += Math.min(0.1, usage * 0.008);
+            } catch {
+                // fail-open
+            }
             if (score > 0) {
                 out.push({
                     kind: "skill",
