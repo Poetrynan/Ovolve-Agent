@@ -61,6 +61,12 @@ function _positive_int(v: unknown, fallback: number): number {
   return Math.floor(n);
 }
 
+/** Clamp interval days to 1..365 for UI / API patches. */
+export function clamp_interval_days(v: unknown, fallback: number): number {
+  const n = _positive_int(v, fallback);
+  return Math.min(365, n);
+}
+
 function _critic_mode(v: unknown): CriticMode {
   const s = String(v ?? "").trim().toLowerCase();
   return (CRITIC_MODES as readonly string[]).includes(s) ? (s as CriticMode) : "shadow";

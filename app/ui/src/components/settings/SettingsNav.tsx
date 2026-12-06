@@ -9,6 +9,8 @@ export interface SettingsNavItem {
   id: string
   labelKey: string
   icon: any
+  /** When set, selecting the row navigates to this path instead of an in-page section. */
+  href?: string
 }
 
 export interface SettingsNavGroup {
@@ -47,12 +49,12 @@ export function SettingsNav({
                 {t(group.labelKey)}
               </div>
               <div className="space-y-0.5">
-                {group.items.map(({ id, labelKey, icon: Icon }) => {
-                  const isActive = id === active
+                {group.items.map(({ id, labelKey, icon: Icon, href }) => {
+                  const isActive = !href && id === active
                   return (
                     <button
                       key={id}
-                      onClick={() => onSelect(id)}
+                      onClick={() => (href ? navigate(href) : onSelect(id))}
                       aria-current={isActive ? 'page' : undefined}
                       className={cn(
                         'group w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-left transition-colors duration-150',

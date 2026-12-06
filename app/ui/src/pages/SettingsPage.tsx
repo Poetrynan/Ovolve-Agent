@@ -2,9 +2,10 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  Palette, Bot, Shield, Brain, MessageSquare,
-  Settings2, Check, Loader2, Bell, FolderGit2,
-  MonitorDown, Trash2, Gauge, EyeOff, Terminal, ShieldCheck, Layers, BarChart3,
+  Brain, MessageSquare,
+  Settings2, Check, Loader2, Bell,
+  MonitorDown, Trash2, Gauge, EyeOff, Terminal, ShieldCheck, Layers,
+  Lock,
 } from 'lucide-react'
 import { API_BASE, apiFetch } from '@lib/api'
 import { cn } from '@/lib/utils'
@@ -12,7 +13,8 @@ import { cn } from '@/lib/utils'
 import { useNotifyPrefsStore } from '@store/notifyPrefsStore'
 import { useTrayPrefsStore } from '@store/trayPrefsStore'
 
-import { SettingsNav, type SettingsNavGroup } from '@components/settings/SettingsNav'
+import { SettingsNav } from '@components/settings/SettingsNav'
+import { SETTINGS_NAV_GROUPS } from '@lib/settingsNavGroups'
 import { SettingRow, SettingGroup, SettingSection } from '@components/settings/SettingRow'
 import { Switch } from '@components/ui/switch'
 import { Slider } from '@components/ui/slider'
@@ -517,45 +519,7 @@ function OutboundSettingsGroup() {
       </div>
     </SettingGroup>
   )
-}const NAV_GROUPS: SettingsNavGroup[] = [
-  {
-    labelKey: 'settingsPage.groups.basics',
-    items: [
-      { id: 'general', labelKey: 'settingsPage.tabs.general', icon: Palette },
-      { id: 'models', labelKey: 'settingsPage.tabs.models', icon: Bot },
-      { id: 'permissions', labelKey: 'settingsPage.tabs.permissions', icon: Shield },
-      { id: 'privacy', labelKey: 'settingsPage.tabs.privacy', icon: EyeOff },
-    ],
-  },
-  {
-    labelKey: 'settingsPage.groups.agent',
-    items: [
-      { id: 'behavior', labelKey: 'settingsPage.tabs.behavior', icon: Gauge },
-      { id: 'memory', labelKey: 'settingsPage.tabs.memory', icon: Brain },
-      { id: 'context', labelKey: 'settingsPage.tabs.context', icon: Layers },
-    ],
-  },
-  {
-    labelKey: 'settingsPage.groups.workspace',
-    items: [
-      { id: 'worktree', labelKey: 'settingsPage.tabs.worktree', icon: FolderGit2 },
-    ],
-  },
-  {
-    labelKey: 'settingsPage.groups.data',
-    items: [
-      { id: 'usage', labelKey: 'settingsPage.tabs.usage', icon: BarChart3 },
-    ],
-  },
-  {
-    // Hooks is infrastructure, not a sub-feature of "agent behaviour" —
-    // first-class peers keep it on its own the way the major clients do.
-    labelKey: 'settingsPage.groups.extensions',
-    items: [
-      { id: 'hooks', labelKey: 'settingsPage.tabs.hooks', icon: Terminal },
-    ],
-  },
-]
+}
 
 /**
  * Last fetched settings, at module scope. Navigating away unmounts this page,
@@ -565,7 +529,7 @@ function OutboundSettingsGroup() {
  */
 let CACHED_SETTINGS: {
   maxTokens: number; temperature: number; streamTimeout: number; permMode: string
-  memoryEnabled: boolean; telemetryOn: boolean; autoConfirmLowRisk: boolean
+  memoryEnabled: boolean; memoryWriteLocked: boolean; telemetryOn: boolean; autoConfirmLowRisk: boolean
   foldThreshold: number; foldEmergency: number; foldCooldown: number
   /** 折叠水位地板（千 tokens）；用户未设置过时 undefined。 */
   foldFloorK?: number
@@ -600,6 +564,7 @@ export default function SettingsPage() {
   const [streamTimeout, setStreamTimeout] = useState(() => CACHED_SETTINGS?.streamTimeout ?? 120)
   const [permMode, setPermMode] = useState(() => CACHED_SETTINGS?.permMode ?? 'auto')
   const [memoryEnabled, setMemoryEnabled] = useState(() => CACHED_SETTINGS?.memoryEnabled ?? true)
+  const [memoryWriteLocked, setMemoryWriteLocked] = useState(() => CACHED_SETTINGS?.memoryWriteLocked ?? false)
   const [telemetryOn, setTelemetryOn] = useState(() => CACHED_SETTINGS?.telemetryOn ?? true)
   const [autoConfirmLowRisk, setAutoConfirmLowRisk] = useState(() => CACHED_SETTINGS?.autoConfirmLowRisk ?? true)
   // Fold knobs. Slider-native integers / percents.
@@ -695,6 +660,7 @@ export default function SettingsPage() {
           streamTimeout: m.stream_timeout_s || 120,
           permMode: rawPerm,
           memoryEnabled: (s.memory || {}).enabled !== false,
+          memoryWriteLocked: (s.memory || {}).disable_write === true,
           telemetryOn: (s.telemetry || {}).enabled !== false,
           autoConfirmLowRisk: (s.permissions || {}).auto_confirm_low_risk !== false,
           foldThreshold: Math.round((c.threshold ?? 0.80) * 100),
@@ -712,6 +678,7 @@ export default function SettingsPage() {
         setPermMode(next.permMode)
         setAutoConfirmLowRisk(next.autoConfirmLowRisk)
         setMemoryEnabled(next.memoryEnabled)
+        setMemoryWriteLocked(next.memoryWriteLocked)
         setTelemetryOn(next.telemetryOn)
         setFoldThreshold(next.foldThreshold)
         setFoldEmergency(next.foldEmergency)
@@ -757,7 +724,7 @@ export default function SettingsPage() {
         setSaved(true)
         const next = {
           maxTokens, temperature, streamTimeout, permMode,
-          memoryEnabled, telemetryOn, autoConfirmLowRisk,
+          memoryEnabled, memoryWriteLocked, telemetryOn, autoConfirmLowRisk,
           foldThreshold, foldEmergency, foldCooldown,
           foldFloorK, gitTrustEnabled,
           shadowMode, shadowPrecheck,
@@ -776,7 +743,7 @@ export default function SettingsPage() {
       setSaveError(t('settingsPage.saveFailedOffline'))
     }
     setSaving(false)
-  }, [maxTokens, temperature, streamTimeout, permMode, memoryEnabled, telemetryOn, autoConfirmLowRisk, foldThreshold, foldEmergency, foldCooldown, foldFloorK, gitTrustEnabled, t])
+  }, [maxTokens, temperature, streamTimeout, permMode, memoryEnabled, memoryWriteLocked, telemetryOn, autoConfirmLowRisk, foldThreshold, foldEmergency, foldCooldown, foldFloorK, gitTrustEnabled, t])
 
   /**
    * Instant-save patch for a single switch. Switches that take effect
@@ -808,6 +775,12 @@ export default function SettingsPage() {
     setMemoryEnabled(v)
     void patchNow({ memory: { enabled: v } }, () => setMemoryEnabled(prev))
   }, [memoryEnabled, patchNow])
+
+  const toggleMemoryWriteLock = useCallback((v: boolean) => {
+    const prev = memoryWriteLocked
+    setMemoryWriteLocked(v)
+    void patchNow({ memory: { disable_write: v } }, () => setMemoryWriteLocked(prev))
+  }, [memoryWriteLocked, patchNow])
 
   const toggleTelemetry = useCallback((v: boolean) => {
     const prev = telemetryOn
@@ -911,7 +884,7 @@ export default function SettingsPage() {
 
   return (
     <div className="flex min-h-[calc(100vh-4rem)]">
-      <SettingsNav groups={NAV_GROUPS} active={active} onSelect={(id) => selectSection(id as SectionId)} />
+      <SettingsNav groups={SETTINGS_NAV_GROUPS} active={active} onSelect={(id) => selectSection(id as SectionId)} />
 
       <div className="flex-1 min-w-0">
         <div className={cn('mx-auto px-6 sm:px-10 py-8 space-y-8 animate-fade-in', active === 'usage' ? 'max-w-6xl' : 'max-w-4xl')}>
@@ -1419,6 +1392,20 @@ export default function SettingsPage() {
                       checked={memoryEnabled}
                       onCheckedChange={toggleMemory}
                       aria-label={t('settingsPage.memoryToggleAria')}
+                    />
+                  }
+                />
+                <SettingRow
+                  htmlFor="memory-write-lock"
+                  icon={Lock}
+                  title={t('settingsPage.memoryWriteLockTitle')}
+                  description={t('settingsPage.memoryWriteLockDesc')}
+                  control={
+                    <Switch
+                      id="memory-write-lock"
+                      checked={memoryWriteLocked}
+                      onCheckedChange={toggleMemoryWriteLock}
+                      aria-label={t('settingsPage.memoryWriteLockAria')}
                     />
                   }
                 />

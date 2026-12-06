@@ -730,7 +730,7 @@ export async function handle_evolution_set_loops(request: RequestLike): Promise<
   } catch {
     return json_response({ error: "invalid JSON" }, 400);
   }
-  const { parse_loop_config } = await import("../auto_dream_distill.js");
+  const { parse_loop_config, clamp_interval_days } = await import("../auto_dream_distill.js");
   const { CRITIC_MODES } = await import("../critic_review.js");
   const cfg = SERVER_STATE._CONFIG || {};
   if (!cfg["dream"] || typeof cfg["dream"] !== "object") cfg["dream"] = {};
@@ -745,7 +745,7 @@ export async function handle_evolution_set_loops(request: RequestLike): Promise<
     if ("interval_days" in body.dream) {
       const n = Number(body.dream.interval_days);
       if (!Number.isFinite(n) || n <= 0) return json_response({ error: "bad dream.interval_days" }, 400);
-      dream["interval_days"] = Math.floor(n);
+      dream["interval_days"] = clamp_interval_days(n, 7);
     }
   }
   if (body.distill && typeof body.distill === "object") {
@@ -753,7 +753,7 @@ export async function handle_evolution_set_loops(request: RequestLike): Promise<
     if ("interval_days" in body.distill) {
       const n = Number(body.distill.interval_days);
       if (!Number.isFinite(n) || n <= 0) return json_response({ error: "bad distill.interval_days" }, 400);
-      distill["interval_days"] = Math.floor(n);
+      distill["interval_days"] = clamp_interval_days(n, 30);
     }
   }
   if (body.critic && typeof body.critic === "object" && "mode" in body.critic) {

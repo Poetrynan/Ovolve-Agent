@@ -604,31 +604,71 @@ export default function EvolutionPage() {
               <div className="min-w-0">
                 <div className="text-xs font-medium text-foreground">Auto Dream</div>
                 <div className="text-[11px] text-muted-foreground">
-                  每 {loops.dream.interval_days} 天整合一次 · 上次{' '}
+                  按间隔整合记忆提案 · 上次{' '}
                   {loops.lastDreamAt ? relativeTime(loops.lastDreamAt) : '从未'}
                 </div>
               </div>
-              <Switch
-                checked={loops.dream.auto}
-                disabled={loopsSaving || !loops.writeEnabled}
-                onCheckedChange={(v) => void setLoops({ dream: { auto: v } })}
-                aria-label="Auto Dream"
-              />
+              <div className="flex items-center gap-2 shrink-0">
+                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span>每</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    className="w-14 h-7 rounded-md border border-border/60 bg-background px-1.5 text-xs tabular-nums"
+                    defaultValue={loops.dream.interval_days}
+                    key={`dream-interval-${loops.dream.interval_days}`}
+                    disabled={loopsSaving}
+                    onBlur={(e) => {
+                      const n = Math.max(1, Math.min(365, Math.floor(Number(e.target.value) || 7)))
+                      if (n !== loops.dream.interval_days) void setLoops({ dream: { interval_days: n } })
+                    }}
+                    aria-label="Dream interval days"
+                  />
+                  <span>天</span>
+                </label>
+                <Switch
+                  checked={loops.dream.auto}
+                  disabled={loopsSaving || !loops.writeEnabled}
+                  onCheckedChange={(v) => void setLoops({ dream: { auto: v } })}
+                  aria-label="Auto Dream"
+                />
+              </div>
             </div>
             <div className="flex items-center justify-between gap-3 py-1 border-t border-border/40">
               <div className="min-w-0">
                 <div className="text-xs font-medium text-foreground">Auto Distill</div>
                 <div className="text-[11px] text-muted-foreground">
-                  每 {loops.distill.interval_days} 天挖掘一次 · 上次{' '}
+                  按间隔挖掘可复用习惯 · 上次{' '}
                   {loops.lastDistillAt ? relativeTime(loops.lastDistillAt) : '从未'}
                 </div>
               </div>
-              <Switch
-                checked={loops.distill.auto}
-                disabled={loopsSaving || !loops.writeEnabled}
-                onCheckedChange={(v) => void setLoops({ distill: { auto: v } })}
-                aria-label="Auto Distill"
-              />
+              <div className="flex items-center gap-2 shrink-0">
+                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span>每</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    className="w-14 h-7 rounded-md border border-border/60 bg-background px-1.5 text-xs tabular-nums"
+                    defaultValue={loops.distill.interval_days}
+                    key={`distill-interval-${loops.distill.interval_days}`}
+                    disabled={loopsSaving}
+                    onBlur={(e) => {
+                      const n = Math.max(1, Math.min(365, Math.floor(Number(e.target.value) || 30)))
+                      if (n !== loops.distill.interval_days) void setLoops({ distill: { interval_days: n } })
+                    }}
+                    aria-label="Distill interval days"
+                  />
+                  <span>天</span>
+                </label>
+                <Switch
+                  checked={loops.distill.auto}
+                  disabled={loopsSaving || !loops.writeEnabled}
+                  onCheckedChange={(v) => void setLoops({ distill: { auto: v } })}
+                  aria-label="Auto Distill"
+                />
+              </div>
             </div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-1 border-t border-border/40">
               <div className="min-w-0 space-y-0.5">

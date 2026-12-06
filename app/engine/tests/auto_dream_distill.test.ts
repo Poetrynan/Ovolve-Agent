@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   DEFAULT_DREAM_INTERVAL_DAYS,
   DEFAULT_DISTILL_INTERVAL_DAYS,
+  clamp_interval_days,
   parse_loop_config,
   should_run_interval_job,
   should_auto_dream,
@@ -31,6 +32,15 @@ describe("memory write gate positive accessor", () => {
   it("disables when config sets memory.disable_write", () => {
     set_memory_write_disabled_from_config({ memory: { disable_write: true } });
     expect(is_memory_write_enabled()).toBe(false);
+  });
+});
+
+describe("clamp_interval_days", () => {
+  it("clamps to 1..365", () => {
+    expect(clamp_interval_days(0, 7)).toBe(7);
+    expect(clamp_interval_days(-3, 7)).toBe(7);
+    expect(clamp_interval_days(3.9, 7)).toBe(3);
+    expect(clamp_interval_days(400, 7)).toBe(365);
   });
 });
 

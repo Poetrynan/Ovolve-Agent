@@ -1964,6 +1964,13 @@ export async function handle_update_settings(
       // 源 4925：零参 get_memory_layer()（坑 1）→ set_enabled(bool(...)) → await（§D14）。
       await memoryModule2.get_memory_layer().set_enabled(py_truth(py_dict_index(memory_patch, "enabled")));
     }
+    // Hot-apply write-gate from memory.disable_write (and any sibling keys in the block).
+    try {
+      const { set_memory_write_disabled_from_config } = await import("../memory_write_gate.js");
+      set_memory_write_disabled_from_config(SERVER_STATE._CONFIG);
+    } catch {
+      // fail-open: settings still persist even if the gate module is unavailable
+    }
     applied.push("memory"); // 源 4926
   }
 
