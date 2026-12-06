@@ -1094,6 +1094,8 @@ export class SkillLoader {
                 declaredVersion: entry.declared_version,       // authored, display-only
                 status: entry.status,
                 trust: entry.trust,
+                path: entry.path,
+                scope: infer_skill_scope(entry.path),
                 userInvocable: entry.user_invocable,
                 disableModelInvocation: entry.disable_model_invocation,
                 includeInRuntimeRegistry: entry.include_in_runtime_registry,
@@ -1405,6 +1407,23 @@ export class SkillLoader {
 
 function pyStripEnd(s: string): string {
     return s.replace(/[\s\u000b\u001c\u001d\u001e\u001f]+$/g, "");
+}
+
+/** Infer whether a skill directory belongs to user-home scope or project scope. */
+export function infer_skill_scope(skillPath: string): "user" | "project" {
+    const raw = String(skillPath || "").trim();
+    if (!raw) return "project";
+    const norm = nodePath.resolve(raw).replaceAll("\\", "/").toLowerCase();
+    const home = nodePath.resolve(homeDir()).replaceAll("\\", "/").toLowerCase();
+    const userRoots = [
+        `${home}/.agents/skills`,
+        `${home}/.ovolve/skills`,
+        `${home}/.claude/skills`,
+    ];
+    for (const r of userRoots) {
+        if (norm === r || norm.startsWith(`${r}/`)) return "user";
+    }
+    return "project";
 }
 
 let _loader: SkillLoader | null = null;

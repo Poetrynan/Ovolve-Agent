@@ -5,8 +5,11 @@ export interface Skill {
   name: string
   description: string
   version: string
+  declaredVersion?: string
   status: string
   trust: string
+  path?: string
+  scope?: 'user' | 'project' | 'plugin'
   title?: string
   category?: string
   author?: string
@@ -16,6 +19,10 @@ export interface Skill {
   requiresBins?: string[]
   requiresAnyBins?: string[]
   requiresReport?: any
+  license?: string
+  upstream?: string
+  copyright?: string
+  licenseFromFile?: boolean
   body?: string
 }
 

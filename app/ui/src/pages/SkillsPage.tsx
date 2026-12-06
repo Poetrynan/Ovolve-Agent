@@ -1,7 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import { useSkillStore } from '@store/skillStore'
 import { usePluginStore } from '@store/pluginStore'
+import {
+  countSkillsByScope,
+  groupSkillsBySource,
+  resolveSkillScope,
+  type ResolvedSkillScope,
+  type SkillScopeFilter,
+} from '@/lib/skillGrouping'
 import {
   Plus,
   Package,
@@ -96,6 +104,7 @@ export default function SkillsPage({
   openImportTrigger = 0,
 }: { embedded?: boolean; openImportTrigger?: number }) {
   const { t, i18n } = useTranslation()
+  const navigate = useNavigate()
   const { skills, fetchSkills, importSkill, enableSkill, disableSkill, uninstallSkill, getSkillDetail } = useSkillStore()
   const { plugins, fetchPlugins } = usePluginStore()
 
@@ -120,6 +129,7 @@ export default function SkillsPage({
 
   // ── View state ──
   const [activeView, setActiveView] = useState<'installed' | 'marketplace'>('installed')
+  const [scopeFilter, setScopeFilter] = useState<SkillScopeFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [marketCategory, setMarketCategory] = useState<string>('all')
   const [marketType, setMarketType] = useState<string>('all')
@@ -369,9 +379,14 @@ export default function SkillsPage({
 
   // ── Derived data ──
 
-  const filteredSkills = skills.filter((s: any) =>
-    (s.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (s.description || '').toLowerCase().includes(searchQuery.toLowerCase()),
+  const scopeCounts = useMemo(
+    () => countSkillsByScope(skills as any[], plugins as any[]),
+    [skills, plugins],
+  )
+
+  const groupedSkills = useMemo(
+    () => groupSkillsBySource(skills as any[], plugins as any[], { scope: scopeFilter, query: searchQuery }),
+    [skills, plugins, scopeFilter, searchQuery],
   )
 
   const enabledCount = skills.filter((s: any) => s.status !== 'disabled').length
@@ -493,9 +508,37 @@ export default function SkillsPage({
 
       {/* ── Installed View ── */}
       {activeView === 'installed' ? (
-        <div className="space-y-3">
-          {/* Stats bar */}
-          <div className="flex items-center justify-between px-1">
+        <div className="space-y-3.5">
+          {/* Scope Selector + Stats bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-xl bg-muted/40 border border-border/40">
+              {([
+                { id: 'all', label: t('skillsPage.scope.all', '全部') },
+                { id: 'user', label: t('skillsPage.scope.user', '用户') },
+                { id: 'project', label: t('skillsPage.scope.project', '项目') },
+                { id: 'plugin', label: t('skillsPage.scope.plugin', '插件提供') },
+              ] as Array<{ id: SkillScopeFilter; label: string }>).map((opt) => {
+                const active = scopeFilter === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setScopeFilter(opt.id)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer select-none',
+                      active
+                        ? 'bg-background text-foreground shadow-2xs font-semibold'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    <span>{opt.label}</span>
+                    <span className="text-[10px] font-mono tabular-nums opacity-70">
+                      {scopeCounts[opt.id]}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
             <span className="text-[11px] text-muted-foreground font-mono">
               {t('skillsPage.enabledCount', { enabled: enabledCount, total: skills.length })}
             </span>
@@ -504,51 +547,128 @@ export default function SkillsPage({
           {/* Candidates Section (only when candidates exist) */}
           <CandidatesSection />
 
-          {/* Installed Skills — compact row list */}
-          {filteredSkills.length === 0 ? (
-            <div className="text-center py-16 px-4 rounded-2xl border border-dashed border-border/60 bg-card/30 space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-foreground/5 flex items-center justify-center mx-auto text-foreground">
-                <Package className="w-6 h-6" />
+          {/* Installed Skills — grouped dense operational rows */}
+          {groupedSkills.totalVisible === 0 ? (
+            <div className="text-center py-14 px-4 rounded-2xl border border-dashed border-border/60 bg-card/30 space-y-3">
+              <div className="w-11 h-11 rounded-2xl bg-foreground/5 flex items-center justify-center mx-auto text-foreground">
+                <Package className="w-5 h-5" />
               </div>
               <h4 className="text-sm font-bold text-foreground">
-                {searchQuery ? t('skillsPage.emptyTitle') : '暂无已加载的技能'}
+                {searchQuery || scopeFilter !== 'all' ? t('skillsPage.emptyTitle') : '暂无已加载的技能'}
               </h4>
               <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                {searchQuery
-                  ? '尝试更换搜索词，或导入自定义的 Agent 技能插件'
+                {searchQuery || scopeFilter !== 'all'
+                  ? '尝试切换作用域筛选或更换搜索词，也可导入本地技能'
                   : '点击右侧「导入技能」按钮，输入 SKILL.md 或 Python 插件路径即可快速挂载'}
               </p>
-              <Button
-                onClick={() => {
-                  setVetError('')
-                  setImportOpen(true)
-                }}
-                size="sm"
-                className="rounded-xl px-4 text-xs font-semibold bg-foreground text-background hover:bg-foreground/90 shadow-xs gap-1.5 mt-2"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>导入技能</span>
-              </Button>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                {(searchQuery || scopeFilter !== 'all') && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearchQuery('')
+                      setScopeFilter('all')
+                    }}
+                    className="rounded-xl px-3.5 text-xs"
+                  >
+                    重置筛选
+                  </Button>
+                )}
+                <Button
+                  onClick={() => {
+                    setVetError('')
+                    setImportOpen(true)
+                  }}
+                  size="sm"
+                  className="rounded-xl px-4 text-xs font-semibold bg-foreground text-background hover:bg-foreground/90 shadow-xs gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>导入技能</span>
+                </Button>
+              </div>
             </div>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(288px,100%),1fr))] gap-3.5">
-              {filteredSkills.map((skill: any) => {
-                const isEnabled = skill.status !== 'disabled'
-                const parentPlugin = plugins.find((p: any) => p.skills?.includes(skill.name))
-                return (
-                  <SkillCard
-                    key={skill.id || skill.name}
-                    skill={skill}
-                    parentPlugin={parentPlugin}
-                    isEnabled={isEnabled}
-                    onToggle={(checked) =>
-                      checked ? enableSkill(skill.name) : disableSkill(skill.name)
-                    }
-                    onDetail={() => handleOpenDetail(skill)}
-                    onDelete={() => setSkillToDelete(skill.name)}
-                  />
-                )
-              })}
+            <div className="space-y-4">
+              {/* Group 1: Direct installed (user / project) */}
+              {groupedSkills.direct.length > 0 && (
+                <section className="space-y-1.5">
+                  <div className="flex items-center justify-between px-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        {scopeFilter === 'user'
+                          ? t('skillsPage.groupUser', '用户级技能')
+                          : scopeFilter === 'project'
+                          ? t('skillsPage.groupProject', '项目级技能')
+                          : t('skillsPage.groupDirect', '本地已安装')}
+                      </span>
+                      <span className="text-[10px] font-mono text-muted-foreground/70 bg-muted px-1.5 py-0.5 rounded-full tabular-nums">
+                        {groupedSkills.direct.length}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-border/70 bg-card overflow-hidden divide-y divide-border/40 shadow-2xs">
+                    {groupedSkills.direct.map(({ skill, scope }) => {
+                      const isEnabled = skill.status !== 'disabled'
+                      return (
+                        <SkillResourceRow
+                          key={skill.id || skill.name}
+                          skill={skill}
+                          scope={scope}
+                          isEnabled={isEnabled}
+                          onToggle={(checked) =>
+                            checked ? enableSkill(skill.name) : disableSkill(skill.name)
+                          }
+                          onDetail={() => handleOpenDetail(skill)}
+                          onDelete={() => setSkillToDelete(skill.name)}
+                        />
+                      )
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Group 2+: Plugin-bundled skills, grouped per plugin */}
+              {groupedSkills.pluginGroups.map((group) => (
+                <section key={group.pluginName} className="space-y-1.5">
+                  <div className="flex items-center justify-between px-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Blocks className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                      <span className="text-[11px] font-semibold text-foreground truncate">
+                        {t('skillsPage.groupPluginPrefix', '来自插件')} · {group.pluginName}
+                      </span>
+                      <span className="text-[10px] font-mono text-muted-foreground/70 bg-muted px-1.5 py-0.5 rounded-full tabular-nums">
+                        {group.skills.length}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/capabilities/plugins')}
+                      className="text-[11px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      {t('skillsPage.managePlugin', '管理插件')} →
+                    </button>
+                  </div>
+                  <div className="rounded-2xl border border-border/70 bg-card overflow-hidden divide-y divide-border/40 shadow-2xs">
+                    {group.skills.map(({ skill, scope, parentPlugin }) => {
+                      const isEnabled = skill.status !== 'disabled'
+                      return (
+                        <SkillResourceRow
+                          key={skill.id || skill.name}
+                          skill={skill}
+                          scope={scope}
+                          parentPlugin={parentPlugin}
+                          isEnabled={isEnabled}
+                          onToggle={(checked) =>
+                            checked ? enableSkill(skill.name) : disableSkill(skill.name)
+                          }
+                          onDetail={() => handleOpenDetail(skill)}
+                        />
+                      )
+                    })}
+                  </div>
+                </section>
+              ))}
             </div>
           )}
         </div>
@@ -1113,6 +1233,35 @@ export default function SkillsPage({
               licenseFromFile={selectedSkill?.licenseFromFile}
             />
 
+            {/* Scope & local path metadata */}
+            {(selectedSkill?.path || selectedSkill?.scope) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl bg-muted/30 p-3 border border-border/40">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t('skillsPage.detailScope', '作用域')}
+                  </div>
+                  <div className="mt-0.5 text-xs font-medium text-foreground">
+                    {(() => {
+                      const parent = plugins.find((p: any) => p.skills?.includes(selectedSkill?.name))
+                      const sc = resolveSkillScope(selectedSkill, parent as any)
+                      if (sc === 'plugin') return parent ? `${t('skillsPage.scope.plugin', '插件提供')} · ${parent.name}` : t('skillsPage.scope.plugin', '插件提供')
+                      return sc === 'user' ? t('skillsPage.scope.user', '用户') : t('skillsPage.scope.project', '项目')
+                    })()}
+                  </div>
+                </div>
+                {selectedSkill?.path && (
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {t('skillsPage.detailPath', '本地路径')}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-muted-foreground break-all">
+                      {selectedSkill.path}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Triggers */}
             {selectedSkill?.triggers && selectedSkill.triggers.length > 0 && (
               <div className="space-y-1.5">
@@ -1266,11 +1415,17 @@ export default function SkillsPage({
   )
 }
 
-// ── 288px Responsive Skill Card ───────────────────────────────────
-// Self-adapting 288px width, 16px radius, provenance badge, trigger keywords
+// ── Dense Operational Skill Row ───────────────────────────────────
 
-function SkillCard({
+const SCOPE_LABELS: Record<ResolvedSkillScope, string> = {
+  user: '用户',
+  project: '项目',
+  plugin: '插件',
+}
+
+function SkillResourceRow({
   skill,
+  scope,
   parentPlugin,
   isEnabled,
   onToggle,
@@ -1278,130 +1433,127 @@ function SkillCard({
   onDelete,
 }: {
   skill: any
+  scope: ResolvedSkillScope
   parentPlugin?: any
   isEnabled: boolean
   onToggle: (checked: boolean) => void
   onDetail: () => void
-  onDelete: () => void
+  onDelete?: () => void
 }) {
   const isBuiltin = skill.trust === 'own'
 
   return (
     <div
-      onClick={onDetail}
       className={cn(
-        'flex flex-col justify-between p-4 rounded-2xl border transition-all duration-200 cursor-pointer group bg-card shadow-2xs hover:shadow-xs min-h-[145px]',
-        isEnabled
-          ? 'border-border hover:border-foreground/30'
-          : 'border-border/40 opacity-60 bg-muted/20',
+        'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/35',
+        !isEnabled && 'opacity-65 bg-muted/15',
       )}
     >
-      <div className="space-y-2">
-        {/* Top: Icon + Name + Badges + Toggle */}
-        <div className="flex items-start justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className={cn(
-                'w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border shadow-2xs',
-                isEnabled
-                  ? 'bg-muted border-border text-foreground'
-                  : 'bg-muted border-border/40 text-muted-foreground',
-              )}
-            >
-              <Package className="w-4.5 h-4.5" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <h4 className="text-sm font-bold text-foreground truncate group-hover:text-foreground transition-colors">
-                {skill.name}
-              </h4>
-              <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                {!isEnabled ? (
-                  <Badge
-                    variant="outline"
-                    className="text-[9px] px-1.5 py-0 rounded-md font-semibold bg-muted text-muted-foreground border-border/50"
-                  >
-                    已停用 (未接入 AI)
-                  </Badge>
-                ) : parentPlugin ? (
-                  <Badge
-                    variant="outline"
-                    className="text-[9px] px-1.5 py-0 rounded-md font-semibold bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/25"
-                    title={`此技能随插件 ${parentPlugin.name} 分发`}
-                  >
-                    由插件提供
-                  </Badge>
-                ) : isBuiltin ? (
-                  <Badge
-                    variant="outline"
-                    className="text-[9px] px-1.5 py-0 rounded-md font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25"
-                  >
-                    Built-in
-                  </Badge>
-                ) : (
-                  <Badge
-                    variant="outline"
-                    className="text-[9px] px-1.5 py-0 rounded-md font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25"
-                  >
-                    Community
-                  </Badge>
-                )}
-                {skill.category && (
-                  <Badge
-                    variant="outline"
-                    className="text-[9px] px-1.5 py-0 rounded-md font-normal text-muted-foreground border-border/50"
-                  >
-                    {skill.category}
-                  </Badge>
-                )}
-                {skill.version && (
-                  <span className="text-[10px] font-mono text-muted-foreground/60">
-                    v{skill.version.slice(0, 8)}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="shrink-0 flex items-center gap-1 pt-0.5" onClick={(e) => e.stopPropagation()}>
-            <Switch checked={isEnabled} onCheckedChange={onToggle} />
-            <button
-              type="button"
-              onClick={onDelete}
-              aria-label="卸载技能"
-              title={isEnabled ? "停用并从 AI 运行时卸载" : "已停用"}
-              className="p-1 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Description */}
-        <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2 min-h-[32px]">
-          {skill.description || '暂无详细描述'}
-        </p>
+      <div
+        className={cn(
+          'w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border',
+          scope === 'plugin'
+            ? 'bg-purple-500/10 border-purple-500/20 text-purple-600 dark:text-purple-400'
+            : isEnabled
+            ? 'bg-background border-border/70 text-foreground/80'
+            : 'bg-muted border-border/40 text-muted-foreground',
+        )}
+        aria-hidden="true"
+      >
+        {scope === 'plugin' ? <Blocks className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
       </div>
 
-      {/* Triggers preview */}
-      <div className="pt-2 border-t border-border/30 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-        {skill.triggers && skill.triggers.length > 0 ? (
-          <div className="flex items-center gap-1 overflow-hidden">
-            <span className="text-[10px] text-muted-foreground/60 shrink-0 font-mono">触发:</span>
-            {skill.triggers.slice(0, 2).map((trig: string) => (
-              <span key={trig} className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted/60 border border-border/30 truncate max-w-[95px]">
-                {trig}
-              </span>
-            ))}
-            {skill.triggers.length > 2 && (
-              <span className="text-[10px] font-mono text-muted-foreground/60 shrink-0">+{skill.triggers.length - 2}</span>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onDetail}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onDetail()
+          }
+        }}
+        className="min-w-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+          <span className="text-[13px] font-semibold text-foreground truncate">
+            {skill.name}
+          </span>
+          <Badge
+            variant="outline"
+            className={cn(
+              'text-[9px] px-1.5 py-0 rounded-md font-medium shrink-0',
+              scope === 'plugin'
+                ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/25'
+                : scope === 'user'
+                ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/25'
+                : 'bg-muted text-muted-foreground border-border/60',
             )}
-          </div>
-        ) : (
-          <span className="text-[10px] font-mono text-muted-foreground/40">按需提示</span>
-        )}
-        <span className="text-[11px] text-muted-foreground group-hover:text-foreground font-medium shrink-0">
-          详情 &rarr;
-        </span>
+          >
+            {parentPlugin ? `${SCOPE_LABELS.plugin} · ${parentPlugin.name}` : SCOPE_LABELS[scope]}
+          </Badge>
+          {!isEnabled ? (
+            <Badge
+              variant="outline"
+              className="text-[9px] px-1.5 py-0 rounded-md font-semibold bg-muted text-muted-foreground border-border/50"
+            >
+              已停用
+            </Badge>
+          ) : !parentPlugin && isBuiltin ? (
+            <Badge
+              variant="outline"
+              className="text-[9px] px-1.5 py-0 rounded-md font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25"
+            >
+              Built-in
+            </Badge>
+          ) : null}
+          {skill.version && (
+            <span className="text-[10px] font-mono text-muted-foreground/65">
+              v{String(skill.version).slice(0, 8)}
+            </span>
+          )}
+        </div>
+        <div className="mt-0.5 flex items-center gap-2 min-w-0">
+          <p className="text-xs text-muted-foreground truncate flex-1">
+            {skill.description || '暂无详细描述'}
+          </p>
+          {Array.isArray(skill.triggers) && skill.triggers.length > 0 && (
+            <div className="hidden md:flex items-center gap-1 shrink-0">
+              {skill.triggers.slice(0, 2).map((trig: string) => (
+                <span
+                  key={trig}
+                  className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted/60 border border-border/30 text-muted-foreground truncate max-w-[90px]"
+                >
+                  {trig}
+                </span>
+              ))}
+              {skill.triggers.length > 2 && (
+                <span className="text-[10px] font-mono text-muted-foreground/60">
+                  +{skill.triggers.length - 2}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+        <Switch
+          checked={isEnabled}
+          onCheckedChange={onToggle}
+          aria-label={`Toggle ${skill.name}`}
+        />
+        {onDelete && scope !== 'plugin' ? (
+          <button
+            type="button"
+            onClick={onDelete}
+            aria-label="卸载技能"
+            title={isEnabled ? '停用并从 AI 运行时卸载' : '已停用'}
+            className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        ) : null}
       </div>
     </div>
   )

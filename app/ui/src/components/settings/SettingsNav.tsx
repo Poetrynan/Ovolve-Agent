@@ -54,7 +54,7 @@ export function SettingsNav({
                   return (
                     <button
                       key={id}
-                      onClick={() => (href ? navigate(href) : onSelect(id))}
+                      onClick={() => (href ? navigate(href, { state: { fromSettings: true } }) : onSelect(id))}
                       aria-current={isActive ? 'page' : undefined}
                       className={cn(
                         'group w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-left transition-colors duration-150',

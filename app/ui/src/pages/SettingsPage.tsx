@@ -5,7 +5,7 @@ import {
   Brain, MessageSquare,
   Settings2, Check, Loader2, Bell,
   MonitorDown, Trash2, Gauge, EyeOff, Terminal, ShieldCheck, Layers,
-  Lock,
+  Lock, Palette,
 } from 'lucide-react'
 import { API_BASE, apiFetch } from '@lib/api'
 import { cn } from '@/lib/utils'
@@ -85,6 +85,8 @@ type SectionId =
  *  real page now, not silently fall back to the General tab. */
 const MOVED_TO_TOPLEVEL: Record<string, string> = {
   skills: '/capabilities/skills',
+  plugins: '/capabilities/plugins',
+  evolution: '/evolution',
   mcp: '/capabilities/mcp',
   cron: '/automation/cron',
   goals: '/automation/goals',

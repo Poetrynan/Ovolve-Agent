@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import {
-  Blocks, BookOpen, Plug, Bot, Wrench, RotateCcw, Plus,
+  Blocks, BookOpen, Plug, Bot, Wrench, RotateCcw, Plus, ArrowLeft, Settings2,
 } from 'lucide-react'
 import { useSkillStore } from '@store/skillStore'
 import { usePluginStore } from '@store/pluginStore'
@@ -47,8 +48,11 @@ const TAB_DESCRIPTIONS: Record<TabId, string> = {
 }
 
 export default function CapabilitiesPage() {
+  const { t } = useTranslation()
   const navigate = useNavigate()
+  const location = useLocation()
   const { tab } = useParams<{ tab?: string }>()
+  const fromSettings = Boolean((location.state as { fromSettings?: boolean } | null)?.fromSettings)
 
   const { skills, fetchSkills } = useSkillStore()
   const { plugins, fetchPlugins } = usePluginStore()
@@ -189,6 +193,15 @@ export default function CapabilitiesPage() {
             </div>
 
             <div className="flex items-center gap-2 self-start sm:self-auto select-none">
+              <button
+                type="button"
+                onClick={() => navigate('/settings/personalization')}
+                title={t('settingsPage.backToSettings', '返回设置')}
+                className="h-8 px-2.5 rounded-lg border border-border/80 bg-card shadow-2xs flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              >
+                {fromSettings ? <ArrowLeft className="w-3.5 h-3.5" /> : <Settings2 className="w-3.5 h-3.5" />}
+                <span>{fromSettings ? t('settingsPage.backToSettings', '返回设置') : t('settingsPage.title', '设置')}</span>
+              </button>
               <button
                 type="button"
                 onClick={handleRefresh}
