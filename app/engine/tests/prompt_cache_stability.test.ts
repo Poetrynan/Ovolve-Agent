@@ -3,6 +3,8 @@ import {
   SessionPrefixSnapshot,
   parse_catalog_entries,
   build_skill_reminder,
+  build_memory_reminder,
+  attach_memory_reminder,
   SKILL_CATALOG_PLACEHOLDER,
 } from "../prompt_cache_stability.js";
 
@@ -56,5 +58,20 @@ describe("SessionPrefixSnapshot", () => {
 
   it("exports a stable TOOLS placeholder", () => {
     expect(SKILL_CATALOG_PLACEHOLDER).toContain("技能目录");
+  });
+});
+
+describe("memory reminder", () => {
+  it("attaches a dated reminder to the last user message", () => {
+    const msgs: Array<Record<string, unknown>> = [
+      { role: "user", content: "q1" },
+      { role: "assistant", content: "a1" },
+      { role: "user", content: "q2" },
+    ];
+    const rem = build_memory_reminder(["fact: prefers Chinese"]);
+    expect(rem).toContain("按需召回");
+    expect(attach_memory_reminder(msgs, rem)).toBe(true);
+    expect(String(msgs[2].content)).toContain("prefers Chinese");
+    expect(String(msgs[0].content)).toBe("q1");
   });
 });
