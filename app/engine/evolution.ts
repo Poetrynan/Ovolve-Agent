@@ -133,6 +133,9 @@ import { MemoryTier } from "./memory_tiers.js";
 import { get_graph_memory_engine } from "./memory_layer.js";
 import { atomic_write } from "./file_agent.js";
 import { pyJsonDumps } from "./storage/storage_funcs.js";
+import { getEvolutionGate, turn_worth_reviewing } from "./evolution_gate.js";
+import { verifyInShadowSync } from "./evolution_shadow_verifier.js";
+import { getSkillUsageTracker } from "./skill_usage.js";
 
 type Row = Record<string, unknown>;
 type JsonDict = Record<string, unknown>;
@@ -1101,7 +1104,7 @@ export function build_goal_observation(
     if (pyTruth(v)) { feedback = v; break; }
   }
   const taskLevel = storage.TASK_LEVEL_SKILL_ID;
-  return new EvolutionObservation({
+  const obs = new EvolutionObservation({
     goal_id, run_id, session_id: sid,
     source_event_ids: goal_event_ids,
     used_skills: pySorted(Array.from(new Set(
@@ -1129,6 +1132,18 @@ export function build_goal_observation(
     failure_class: failed.length ? (getK(failed[0], "failure_class") as string | null) : null,
     created_at: _now(),
   });
+  try {
+    void import("./workflow_miner.js").then((wm) => {
+      try {
+        wm.annotate_observation(obs, storage);
+      } catch {
+        // fail-open
+      }
+    });
+  } catch {
+    // fail-open
+  }
+  return obs;
 }
 
 /** 把观察里的验证证据落到关系图：goal VALIDATES skill（Step D 挂点）。
@@ -1167,6 +1182,43 @@ export function record_goal_validation_edges(obs: EvolutionObservation, storage:
 
 /** 一次观察最多产出多少条记忆提案。宁可漏，不可刷。 */
 export const MAX_FACT_PROPOSALS = 3;
+
+function _gate_skill_usage(name: string): number {
+  try {
+    return getSkillUsageTracker().getStats(name)?.usageCount ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+function _evolution_proposal_allowed(opts: {
+  kind: string;
+  name: string;
+  context: string;
+  diff: string;
+}): boolean {
+  try {
+    const gate = getEvolutionGate();
+    const verdict = turn_worth_reviewing(
+      {
+        kind: opts.kind,
+        name: opts.name,
+        usage: _gate_skill_usage(opts.name),
+        turnCount: Math.max(1, gate.getTurn()),
+        context: opts.context,
+        diff: opts.diff,
+      },
+      { allowUnarmed: true },
+    );
+    if (!verdict.run) {
+      console.log(`[evolution] gate skipped write: ${verdict.reason ?? "NOTHING_TO_SAVE"}`);
+    }
+    return verdict.run === true;
+  } catch (exc) {
+    console.log(`[evolution] gate check failed (fail-open skip): ${pyStrExc(exc)}`);
+    return false;
+  }
+}
 
 /** 自动生成的技能候选名前缀，带前缀让用户一眼分辨"这是机器起草的"。 */
 export const AUTO_SKILL_PREFIX = "auto-";
@@ -1492,8 +1544,19 @@ export function _propose_facts(
         created_at: _now(),
         supersedes: clash,
       });
-      engine.store.insert_proposal(p);
-      made.push(p.id);
+      if (
+        !_evolution_proposal_allowed({
+          kind: p.kind,
+          name: p.tool_name || p.kind,
+          context: p.rationale,
+          diff: p.draft,
+        })
+      ) {
+        p = null;
+      } else {
+        engine.store.insert_proposal(p);
+        made.push(p.id);
+      }
     }
 
     // 写入一等 LearningItem 账本（§11.2 & §13.5 & Phase 24）
@@ -3199,6 +3262,16 @@ export class EvolutionEngine {
       if (pyTruth(last_rej) && (now - last_rej) < policy.reject_cooldown_s) continue;
       const proposal = this._draft(row);
       if (proposal === null) continue;
+      if (
+        !_evolution_proposal_allowed({
+          kind: proposal.kind,
+          name: proposal.tool_name || proposal.kind,
+          context: proposal.rationale,
+          diff: proposal.draft,
+        })
+      ) {
+        continue;
+      }
       this.store.insert_proposal(proposal);
       try {
         const draft_mgr = new EvolutionDraftManager(this.workspace_root);
@@ -3209,6 +3282,17 @@ export class EvolutionEngine {
       }
       made.push(proposal);
       if (this.store.count_open() >= policy.max_open) break;
+    }
+    try {
+      void import("./workflow_miner.js").then((wm) => {
+        try {
+          wm.mine_from_experiences(get_storage());
+        } catch (exc) {
+          console.log(`[evolution] workflow mine failed: ${pyStrExc(exc)}`);
+        }
+      });
+    } catch {
+      // fail-open
     }
     return made;
   }
@@ -3569,6 +3653,19 @@ export class EvolutionEngine {
       section_lines.join("\n");
     const parts = [pyRstrip(head), rebuilt_section, pyLstrip(tail)];
     const rebuilt = parts.filter((x) => pyTruth(x)).join("\n\n") + "\n";
+
+    try {
+      const shadow = verifyInShadowSync(target_path, rebuilt, this.workspace_root);
+      if (!shadow.verified) {
+        console.log(
+          `[evolution] shadow verify blocked apply for ${p.target_file}: ${pyStrOr(shadow.reason, "unknown")}`,
+        );
+        return false;
+      }
+    } catch (shadowExc) {
+      console.log(`[evolution] shadow verify failed (fail-open skip): ${pyStrExc(shadowExc)}`);
+      return false;
+    }
 
     try {
       const r = atomic_write(target_path, rebuilt);

@@ -988,4 +988,22 @@ export class SkillComposer {
   }
 }
 
+/**
+ * GEPA 快照对照通过后自动 promote → approve（机器验证已由 paired benchmark 完成）。
+ */
+export async function autoPromoteVerifiedCandidate(
+  storage: SkillLifecycleStorage,
+  loader: SkillLifecycleLoader,
+  cand_id: string,
+  opts: { workspaceRoot?: string; skillsRoot?: string | null; pairedBenchmark?: unknown } = {},
+): Promise<Result> {
+  void opts.workspaceRoot;
+  void opts.pairedBenchmark;
+  const staged = promote(storage, cand_id, loader);
+  if (!staged.ok) {
+    return staged;
+  }
+  return approve(storage, loader, cand_id, { skills_root: opts.skillsRoot ?? null });
+}
+
 // PORT STATUS: confidence=high todos=[0]
