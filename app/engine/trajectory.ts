@@ -40,7 +40,7 @@ export const MAX_VALUE_CHARS = 2000;
 export const MAX_DEPTH = 4;
 export const MAX_COLLECTION_ITEMS = 200;
 
-export type RunKind = "goal" | "turn" | "probe" | "custom";
+export type RunKind = "goal" | "turn" | "probe" | "dream" | "distill" | "custom";
 
 export type TrajectoryEventName =
   | "run.started"
@@ -49,6 +49,7 @@ export type TrajectoryEventName =
   | "tool.call"
   | "model.completed"
   | "context.compacted"
+  | "memory.reconciled"
   | "verify.gate"
   | "critic.review"
   | "run.ended";
@@ -60,6 +61,7 @@ export const TRAJECTORY_EVENTS: readonly TrajectoryEventName[] = [
   "tool.call",
   "model.completed",
   "context.compacted",
+  "memory.reconciled",
   "verify.gate",
   "critic.review",
   "run.ended",
@@ -81,6 +83,10 @@ export interface TrajectoryOpenOptions {
   goal_id?: string;
   turn_id?: string | number;
   workspace?: string;
+  /** Optional session/job title (e.g. "Auto Dream" / "Auto Distill"). */
+  title?: string;
+  /** Marks background maintenance sessions so distill/UI filters can distinguish them. */
+  system_session?: boolean;
   /** 关键配置快照：步数上限 / 压缩阈值 / 并发上限等，写进 trace.metadata.harness.config。 */
   config?: Record<string, unknown>;
   /** 测试用：覆盖目录与单文件上限。 */
@@ -129,6 +135,23 @@ export function redact_text(text: string): string {
 }
 
 /**
+ * Replace inline `data:` URLs with a compact summary tag, leaving file paths
+ * and http(s) URLs untouched so inline media never explodes trajectory JSONL.
+ */
+export function summarize_data_url(url: string, mime?: string, filename?: string): string {
+  if (typeof url !== "string" || !url.startsWith("data:")) {
+    return url;
+  }
+  let resolvedMime = mime?.trim() || "";
+  if (!resolvedMime) {
+    const m = /^data:([^;,]+)/i.exec(url);
+    resolvedMime = m ? m[1] : "application/octet-stream";
+  }
+  const suffix = filename ? `:${filename}` : "";
+  return `[data-url:${resolvedMime}${suffix}]`;
+}
+
+/**
  * 递归清洗事件数据：脱敏 + 截断 + 去函数/循环。
  * 深度与集合长度都有上限，避免把整段对话或整棵 AST 写进轨迹。
  */
@@ -137,6 +160,9 @@ export function sanitize_value(value: unknown, depth: number = 0): unknown {
     return value;
   }
   if (typeof value === "string") {
+    if (value.startsWith("data:")) {
+      return summarize_data_url(value);
+    }
     const red = redact_text(value);
     return red.length > MAX_VALUE_CHARS ? `${red.slice(0, MAX_VALUE_CHARS)}…[truncated]` : red;
   }
@@ -266,6 +292,8 @@ export class TrajectoryWriter {
       goal_id: this.goal_id || undefined,
       turn_id: opts.turn_id,
       workspace: opts.workspace,
+      title: opts.title || undefined,
+      system_session: opts.system_session === true ? true : undefined,
     });
     this.emit("trace.metadata", {
       schema: TRAJECTORY_SCHEMA,
@@ -398,4 +426,177 @@ export function list_trajectories(directory?: string, limit: number = 100): Arra
     return out;
   }
   return out.slice(0, Math.max(0, limit));
+}
+
+// ── Message & run-ledger serialization helpers (for Distill / Gates) ────────
+
+/** Serialize a message part without mutating the original, summarizing inline `data:` URLs. */
+export function serialize_trajectory_part(part: Record<string, unknown>): Record<string, unknown> {
+  if (!part || typeof part !== "object") return {};
+  if (part.type === "file" && typeof part.url === "string") {
+    return {
+      ...part,
+      url: summarize_data_url(
+        part.url,
+        typeof part.mime === "string" ? part.mime : undefined,
+        typeof part.filename === "string" ? part.filename : undefined,
+      ),
+    };
+  }
+  if (part.type === "tool" && part.state && typeof part.state === "object") {
+    const state = part.state as Record<string, unknown>;
+    if (Array.isArray(state.attachments) && state.attachments.length > 0) {
+      return {
+        ...part,
+        state: {
+          ...state,
+          attachments: state.attachments.map((att) =>
+            att && typeof att === "object" ? serialize_trajectory_part(att as Record<string, unknown>) : att,
+          ),
+        },
+      };
+    }
+  }
+  return { ...part };
+}
+
+/** Serialize session messages for wire/distill replay while preserving metadata fields. */
+export function serialize_trajectory_messages(
+  msgs: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  return msgs.map((msg) => {
+    const info =
+      msg.info && typeof msg.info === "object" ? (msg.info as Record<string, unknown>) : msg;
+    const rawParts = Array.isArray(msg.parts) ? msg.parts : [];
+    const time = info.time && typeof info.time === "object" ? (info.time as Record<string, unknown>) : null;
+    const created = time?.created ?? info.created ?? msg.created;
+    const out: Record<string, unknown> = { ...info };
+    if (created !== undefined) out.created = created;
+    if (Array.isArray(msg.parts)) {
+      out.parts = rawParts.map((p) =>
+        p && typeof p === "object" ? serialize_trajectory_part(p as Record<string, unknown>) : p,
+      );
+    }
+    return out;
+  });
+}
+
+/** Stringify an assistant/session error blob into a readable ledger string. */
+export function session_error_text(error: unknown): string | undefined {
+  if (!error) return undefined;
+  if (typeof error === "string") return redact_text(error);
+  if (typeof error === "object" && "message" in error && typeof (error as { message?: unknown }).message === "string") {
+    return redact_text((error as { message: string }).message);
+  }
+  try {
+    return redact_text(JSON.stringify(error));
+  } catch {
+    return String(error);
+  }
+}
+
+/** Concatenate non-synthetic, non-ignored user text parts. */
+export function extract_visible_user_text(parts: Array<Record<string, unknown>>): string {
+  return parts
+    .filter((p) => p && p.type === "text" && !p.synthetic && !p.ignored && typeof p.text === "string")
+    .map((p) => String(p.text))
+    .join("\n");
+}
+
+/** Extract last non-synthetic assistant text, or stringified structured output if present. */
+export function extract_assistant_final_text(
+  message: Record<string, unknown>,
+  parts: Array<Record<string, unknown>> = [],
+): string | undefined {
+  if (message.structured !== undefined) {
+    return JSON.stringify(message.structured);
+  }
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    if (p && p.type === "text" && !p.synthetic && typeof p.text === "string") {
+      return p.text;
+    }
+  }
+  return typeof message.content === "string" ? message.content : undefined;
+}
+
+export interface TrajectoryRunSummary {
+  run_id: string;
+  kind: string;
+  title: string;
+  system_session: boolean;
+  session_id: string;
+  goal_id: string;
+  started_at: string;
+  ended_at: string;
+  duration_ms: number;
+  tool_calls: number;
+  failed_tools: string[];
+  compactions: number;
+  verify_gates: number;
+  critic_verdicts: string[];
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  ok: boolean | null;
+  error: string;
+}
+
+/** Fold raw JSONL trajectory events into a compact run ledger record for Distill & gates. */
+export function summarize_trajectory_run(events: TrajectoryEvent[]): TrajectoryRunSummary {
+  const first = events[0];
+  const last = events[events.length - 1];
+  const started = events.find((e) => e.event === "run.started");
+  const ended = events.find((e) => e.event === "run.ended");
+
+  let tool_calls = 0;
+  const failed_tools: string[] = [];
+  let compactions = 0;
+  let verify_gates = 0;
+  const critic_verdicts: string[] = [];
+  let input_tokens = 0;
+  let output_tokens = 0;
+  let cache_read_tokens = 0;
+
+  for (const ev of events) {
+    if (ev.event === "tool.call") {
+      tool_calls += 1;
+      if (ev.ok === false) {
+        const name = String(ev.name || ev.tool || "unknown");
+        if (!failed_tools.includes(name)) failed_tools.push(name);
+      }
+    } else if (ev.event === "context.compacted") {
+      compactions += 1;
+    } else if (ev.event === "verify.gate") {
+      verify_gates += 1;
+    } else if (ev.event === "critic.review" && typeof ev.verdict === "string") {
+      critic_verdicts.push(ev.verdict);
+    } else if (ev.event === "model.completed") {
+      input_tokens += Number(ev.input_tokens ?? ev.prompt_tokens ?? 0) || 0;
+      output_tokens += Number(ev.output_tokens ?? ev.completion_tokens ?? 0) || 0;
+      cache_read_tokens += Number(ev.cache_read_tokens ?? ev.cached_tokens ?? 0) || 0;
+    }
+  }
+
+  return {
+    run_id: String(first?.run_id ?? ""),
+    kind: String(first?.kind ?? "custom"),
+    title: String(started?.title ?? ""),
+    system_session: Boolean(started?.system_session),
+    session_id: String(started?.session_id ?? ""),
+    goal_id: String(started?.goal_id ?? ""),
+    started_at: String(started?.ts ?? first?.ts ?? ""),
+    ended_at: String(ended?.ts ?? last?.ts ?? ""),
+    duration_ms: Number(ended?.duration_ms ?? 0) || 0,
+    tool_calls,
+    failed_tools,
+    compactions,
+    verify_gates,
+    critic_verdicts,
+    input_tokens,
+    output_tokens,
+    cache_read_tokens,
+    ok: typeof ended?.ok === "boolean" ? ended.ok : null,
+    error: ended?.error ? (session_error_text(ended.error) ?? "") : "",
+  };
 }

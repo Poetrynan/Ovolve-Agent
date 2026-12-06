@@ -6,12 +6,20 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  AUTO_DREAM_TITLE,
+  AUTO_DISTILL_TITLE,
+  AutoDreamDistillScheduler,
   DEFAULT_DREAM_INTERVAL_DAYS,
   DEFAULT_DISTILL_INTERVAL_DAYS,
   append_critic_ledger,
+  append_loop_run_ledger,
   clamp_interval_days,
+  compute_next_due_ms,
+  evaluate_loop_status,
+  is_system_session,
   load_auto_loop_state,
   parse_loop_config,
+  save_auto_loop_state,
   should_run_interval_job,
   should_auto_dream,
   should_auto_distill,
@@ -191,6 +199,134 @@ describe("append_critic_ledger", () => {
       expect(st.critic_log).toHaveLength(1);
       expect(st.critic_log[0].verdict).toBe("SHIP");
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("system session titles, schedule evaluation, and run ledger", () => {
+  beforeEach(() => {
+    _reset_write_gate();
+    delete process.env.OVOLVE_MEMORY_DISABLE_WRITE;
+  });
+
+  it("identifies Auto Dream and Auto Distill system sessions", () => {
+    expect(is_system_session({ title: AUTO_DREAM_TITLE })).toBe(true);
+    expect(is_system_session({ title: AUTO_DISTILL_TITLE })).toBe(true);
+    expect(is_system_session({ title: "Refactor auth module" })).toBe(false);
+    expect(is_system_session(null)).toBe(false);
+  });
+
+  it("computes next due timestamps from last run or project start", () => {
+    const start = 1_700_000_000_000;
+    expect(
+      compute_next_due_ms({
+        enabled: false,
+        interval_days: 7,
+        last_run_ms: null,
+        project_start_ms: start,
+      }),
+    ).toBeNull();
+    expect(
+      compute_next_due_ms({
+        enabled: true,
+        interval_days: 7,
+        last_run_ms: null,
+        project_start_ms: start,
+      }),
+    ).toBe(start + 7 * DAY_MS);
+    const last = start + 10 * DAY_MS;
+    expect(
+      compute_next_due_ms({
+        enabled: true,
+        interval_days: 7,
+        last_run_ms: last,
+        project_start_ms: start,
+      }),
+    ).toBe(last + 7 * DAY_MS);
+  });
+
+  it("evaluates full schedule status including skip reason and next due", () => {
+    const now = 1_700_000_000_000;
+    const state = {
+      last_dream_ms: now - 2 * DAY_MS,
+      last_distill_ms: null,
+      project_start_ms: now - 40 * DAY_MS,
+      critic_log: [],
+      run_log: [],
+    };
+    const dreamSt = evaluate_loop_status({
+      kind: "dream",
+      cfg: { dream: { auto: true, interval_days: 7 } },
+      state,
+      now_ms: now,
+    });
+    expect(dreamSt.title).toBe(AUTO_DREAM_TITLE);
+    expect(dreamSt.decision).toEqual({ run: false, reason: "too_recent" });
+    expect(dreamSt.next_due_ms).toBe(state.last_dream_ms! + 7 * DAY_MS);
+
+    const distillSt = evaluate_loop_status({
+      kind: "distill",
+      cfg: { distill: { auto: true, interval_days: 30 } },
+      state,
+      now_ms: now,
+    });
+    expect(distillSt.title).toBe(AUTO_DISTILL_TITLE);
+    expect(distillSt.decision).toEqual({ run: true, reason: "due" });
+  });
+
+  it("persists both dream and distill run ledger entries in a single scheduler tick", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ovolve-sched-"));
+    const prevTrajOff = process.env.OVOLVE_TRAJECTORY_OFF;
+    process.env.OVOLVE_TRAJECTORY_OFF = "1";
+    try {
+      const now = 1_700_000_000_000;
+      save_auto_loop_state(dir, {
+        last_dream_ms: null,
+        last_distill_ms: null,
+        project_start_ms: now - 45 * DAY_MS,
+        critic_log: [],
+        run_log: [],
+      });
+      let dreamed = 0;
+      let distilled = 0;
+      const sched = new AutoDreamDistillScheduler({
+        db_dir: dir,
+        get_config: () => ({
+          dream: { auto: true, interval_days: 7 },
+          distill: { auto: true, interval_days: 30 },
+        }),
+        run_dream: async () => {
+          dreamed += 1;
+        },
+        run_distill: async () => {
+          distilled += 1;
+          return 2;
+        },
+      });
+      const res = await sched.tick(now);
+      expect(res.dream).toEqual({ run: true, reason: "due" });
+      expect(res.distill).toEqual({ run: true, reason: "due" });
+      expect(dreamed).toBe(1);
+      expect(distilled).toBe(1);
+
+      const st = load_auto_loop_state(dir);
+      expect(st.run_log).toHaveLength(2);
+      expect(st.run_log[0].kind).toBe("dream");
+      expect(st.run_log[0].title).toBe(AUTO_DREAM_TITLE);
+      expect(st.run_log[1].kind).toBe("distill");
+      expect(st.run_log[1].created).toBe(2);
+
+      append_loop_run_ledger(dir, {
+        kind: "dream",
+        trigger: "manual",
+        status: "skipped",
+        reason: "write_gate",
+      });
+      expect(load_auto_loop_state(dir).run_log).toHaveLength(3);
+    } finally {
+      if (prevTrajOff === undefined) delete process.env.OVOLVE_TRAJECTORY_OFF;
+      else process.env.OVOLVE_TRAJECTORY_OFF = prevTrajOff;
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

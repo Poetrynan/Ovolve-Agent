@@ -9,11 +9,41 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { is_memory_write_enabled } from "./memory_write_gate.js";
 import { type CriticMode, CRITIC_MODES } from "./critic_review.js";
+import { open_trajectory } from "./trajectory.js";
 
 export const DEFAULT_DREAM_INTERVAL_DAYS = 7;
 export const DEFAULT_DISTILL_INTERVAL_DAYS = 30;
 export const AUTO_LOOP_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 export const MIN_SPAWN_GAP_MS = 10_000;
+
+export const AUTO_DREAM_TITLE = "Auto Dream";
+export const AUTO_DISTILL_TITLE = "Auto Distill";
+
+export const SYSTEM_SESSION_TITLES: ReadonlySet<string> = new Set([
+  AUTO_DREAM_TITLE,
+  AUTO_DISTILL_TITLE,
+]);
+
+/** True when a session/run belongs to a background maintenance loop (Dream / Distill). */
+export function is_system_session(session: { title?: string | null } | null | undefined): boolean {
+  const title = session?.title?.trim() ?? "";
+  return SYSTEM_SESSION_TITLES.has(title);
+}
+
+export const DREAM_TASK = [
+  "Run one automatic dream memory consolidation pass for the current project.",
+  "",
+  "Use project memory entries as the working index and recent run trajectories as source evidence.",
+  "Consolidate only durable, verified facts into reviewable memory proposals without altering raw history.",
+].join("\n");
+
+export const DISTILL_TASK = [
+  "Run one automatic distill pass for the current project.",
+  "",
+  "Review recent sessions and trajectories to identify repeated manual workflows worth packaging.",
+  "Inventory existing skills and rules first so we reuse or extend instead of duplicating.",
+  "Produce a compact shortlist of high-confidence candidate proposals for user review.",
+].join("\n");
 
 export type IntervalSkipReason =
   | "disabled"
@@ -48,14 +78,37 @@ export interface CriticLedgerEntry {
   issues: string[];
 }
 
+export interface LoopRunLedgerEntry {
+  at_ms: number;
+  kind: "dream" | "distill";
+  trigger: "auto" | "manual";
+  title: string;
+  status: "ok" | "skipped" | "failed";
+  reason?: IntervalSkipReason | string;
+  created?: number;
+  summary?: string;
+}
+
+export interface LoopScheduleStatus {
+  kind: "dream" | "distill";
+  title: string;
+  enabled: boolean;
+  interval_days: number;
+  last_run_ms: number | null;
+  next_due_ms: number | null;
+  decision: IntervalDecision;
+}
+
 export interface AutoLoopState {
   last_dream_ms: number | null;
   last_distill_ms: number | null;
   project_start_ms: number | null;
   critic_log: CriticLedgerEntry[];
+  run_log: LoopRunLedgerEntry[];
 }
 
 const CRITIC_LOG_CAP = 40;
+const RUN_LOG_CAP = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -159,6 +212,63 @@ export function should_auto_distill(input: {
   });
 }
 
+/**
+ * Compute when the next automatic loop run becomes due (epoch ms), or null if auto is off.
+ * Mirrors `should_run_interval_job`: uses `last_run_ms` when present, otherwise `project_start_ms`.
+ */
+export function compute_next_due_ms(input: {
+  enabled: boolean;
+  interval_days: number;
+  last_run_ms: number | null;
+  project_start_ms: number | null;
+}): number | null {
+  if (!input.enabled) return null;
+  const base = input.last_run_ms ?? input.project_start_ms;
+  if (base == null) return null;
+  return base + Math.max(1, input.interval_days) * DAY_MS;
+}
+
+/** Evaluate full schedule status (gate decision + last run + next due) for Dream or Distill. */
+export function evaluate_loop_status(input: {
+  kind: "dream" | "distill";
+  cfg: unknown;
+  state: AutoLoopState;
+  now_ms?: number;
+}): LoopScheduleStatus {
+  const now_ms = input.now_ms ?? Date.now();
+  const loops = parse_loop_config(input.cfg);
+  const block = input.kind === "dream" ? loops.dream : loops.distill;
+  const last_run_ms = input.kind === "dream" ? input.state.last_dream_ms : input.state.last_distill_ms;
+  const decision =
+    input.kind === "dream"
+      ? should_auto_dream({
+          cfg: input.cfg,
+          last_run_ms,
+          project_start_ms: input.state.project_start_ms,
+          now_ms,
+        })
+      : should_auto_distill({
+          cfg: input.cfg,
+          last_run_ms,
+          project_start_ms: input.state.project_start_ms,
+          now_ms,
+        });
+  return {
+    kind: input.kind,
+    title: input.kind === "dream" ? AUTO_DREAM_TITLE : AUTO_DISTILL_TITLE,
+    enabled: block.auto,
+    interval_days: block.interval_days,
+    last_run_ms,
+    next_due_ms: compute_next_due_ms({
+      enabled: block.auto,
+      interval_days: block.interval_days,
+      last_run_ms,
+      project_start_ms: input.state.project_start_ms,
+    }),
+    decision,
+  };
+}
+
 /** Persist last-run stamps beside the agent DB. */
 export function auto_loop_state_path(db_dir: string): string {
   return path.join(db_dir, "auto_loops.json");
@@ -170,6 +280,7 @@ export function load_auto_loop_state(db_dir: string): AutoLoopState {
     last_distill_ms: null,
     project_start_ms: null,
     critic_log: [],
+    run_log: [],
   };
   try {
     const raw = JSON.parse(fs.readFileSync(auto_loop_state_path(db_dir), "utf8")) as Record<string, unknown>;
@@ -181,15 +292,43 @@ export function load_auto_loop_state(db_dir: string): AutoLoopState {
     const log = Array.isArray(raw["critic_log"])
       ? (raw["critic_log"] as CriticLedgerEntry[]).filter((e) => e && typeof e === "object")
       : [];
+    const runLog = Array.isArray(raw["run_log"])
+      ? (raw["run_log"] as LoopRunLedgerEntry[]).filter((e) => e && typeof e === "object")
+      : [];
     return {
       last_dream_ms: num("last_dream_ms"),
       last_distill_ms: num("last_distill_ms"),
       project_start_ms: num("project_start_ms") ?? Date.now(),
       critic_log: log.slice(-CRITIC_LOG_CAP),
+      run_log: runLog.slice(-RUN_LOG_CAP),
     };
   } catch {
     return { ...empty, project_start_ms: Date.now() };
   }
+}
+
+/** Append a Dream / Distill run ledger entry for auditability in Evolution settings. */
+export function append_loop_run_ledger(
+  db_dir: string,
+  entry: Omit<LoopRunLedgerEntry, "at_ms" | "title"> & { at_ms?: number; title?: string },
+): void {
+  const state = load_auto_loop_state(db_dir);
+  const title =
+    entry.title || (entry.kind === "dream" ? AUTO_DREAM_TITLE : AUTO_DISTILL_TITLE);
+  state.run_log = [
+    ...state.run_log,
+    {
+      at_ms: entry.at_ms ?? Date.now(),
+      kind: entry.kind,
+      trigger: entry.trigger,
+      title,
+      status: entry.status,
+      reason: entry.reason,
+      created: typeof entry.created === "number" ? entry.created : undefined,
+      summary: entry.summary ? String(entry.summary).slice(0, 240) : undefined,
+    },
+  ].slice(-RUN_LOG_CAP);
+  save_auto_loop_state(db_dir, state);
 }
 
 /** Append a critic verdict for the Evolution settings ledger. */
@@ -294,20 +433,46 @@ export class AutoDreamDistillScheduler {
       }
       if (dream.run) {
         this._lastDreamSpawn = now_ms;
-        log("[auto-dream] triggering", { reason: dream.reason });
+        log("[auto-dream] triggering", { reason: dream.reason, title: AUTO_DREAM_TITLE });
+        const traj = open_trajectory({
+          run_id: `auto-dream:${now_ms}`,
+          kind: "dream",
+          title: AUTO_DREAM_TITLE,
+          system_session: true,
+        });
         try {
           await this._hooks.run_dream();
-          state.last_dream_ms = Date.now();
-          save_auto_loop_state(this._hooks.db_dir, state);
+          const doneAt = Date.now();
+          const fresh = load_auto_loop_state(this._hooks.db_dir);
+          fresh.last_dream_ms = doneAt;
+          save_auto_loop_state(this._hooks.db_dir, fresh);
+          append_loop_run_ledger(this._hooks.db_dir, {
+            at_ms: doneAt,
+            kind: "dream",
+            trigger: "auto",
+            title: AUTO_DREAM_TITLE,
+            status: "ok",
+            reason: dream.reason,
+          });
+          traj?.end({ ok: true, title: AUTO_DREAM_TITLE });
         } catch (e) {
           log("[auto-dream] failed", { error: String(e) });
+          append_loop_run_ledger(this._hooks.db_dir, {
+            kind: "dream",
+            trigger: "auto",
+            title: AUTO_DREAM_TITLE,
+            status: "failed",
+            summary: String(e),
+          });
+          traj?.end({ ok: false, error: String(e) });
         }
       }
 
+      const stateForDistill = load_auto_loop_state(this._hooks.db_dir);
       let distill = should_auto_distill({
         cfg,
-        last_run_ms: state.last_distill_ms,
-        project_start_ms: state.project_start_ms,
+        last_run_ms: stateForDistill.last_distill_ms,
+        project_start_ms: stateForDistill.project_start_ms,
         now_ms,
       });
       if (distill.run && now_ms - this._lastDistillSpawn < MIN_SPAWN_GAP_MS) {
@@ -315,14 +480,40 @@ export class AutoDreamDistillScheduler {
       }
       if (distill.run) {
         this._lastDistillSpawn = now_ms;
-        log("[auto-distill] triggering", { reason: distill.reason });
+        log("[auto-distill] triggering", { reason: distill.reason, title: AUTO_DISTILL_TITLE });
+        const traj = open_trajectory({
+          run_id: `auto-distill:${now_ms}`,
+          kind: "distill",
+          title: AUTO_DISTILL_TITLE,
+          system_session: true,
+        });
         try {
           const n = await this._hooks.run_distill();
-          state.last_distill_ms = Date.now();
-          save_auto_loop_state(this._hooks.db_dir, state);
+          const doneAt = Date.now();
+          const fresh = load_auto_loop_state(this._hooks.db_dir);
+          fresh.last_distill_ms = doneAt;
+          save_auto_loop_state(this._hooks.db_dir, fresh);
+          append_loop_run_ledger(this._hooks.db_dir, {
+            at_ms: doneAt,
+            kind: "distill",
+            trigger: "auto",
+            title: AUTO_DISTILL_TITLE,
+            status: "ok",
+            reason: distill.reason,
+            created: n,
+          });
+          traj?.end({ ok: true, created: n, title: AUTO_DISTILL_TITLE });
           log("[auto-distill] done", { created: n });
         } catch (e) {
           log("[auto-distill] failed", { error: String(e) });
+          append_loop_run_ledger(this._hooks.db_dir, {
+            kind: "distill",
+            trigger: "auto",
+            title: AUTO_DISTILL_TITLE,
+            status: "failed",
+            summary: String(e),
+          });
+          traj?.end({ ok: false, error: String(e) });
         }
       }
 
