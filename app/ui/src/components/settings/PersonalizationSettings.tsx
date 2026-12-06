@@ -42,7 +42,7 @@ const useDraft = create<DraftState>((set, get) => ({
   markSaved: (content) => set({ baseline: content, draft: content }),
 }))
 
-type IdentityFile = 'USER.md' | 'SOUL.md'
+type IdentityFile = 'USER.md' | 'SOUL.md' | 'IDENTITY.md'
 
 export function PersonalizationSettings() {
   const { t } = useTranslation()
@@ -100,7 +100,7 @@ export function PersonalizationSettings() {
       )}
     >
       <div className="px-4 sm:px-5 pt-3 flex items-center gap-2">
-        {(['USER.md', 'SOUL.md'] as IdentityFile[]).map((f) => (
+        {(['USER.md', 'SOUL.md', 'IDENTITY.md'] as IdentityFile[]).map((f) => (
           <button
             key={f}
             type="button"
@@ -117,9 +117,13 @@ export function PersonalizationSettings() {
       </div>
       <SettingRow
         icon={User}
-        title={file === 'USER.md'
-          ? t('settingsPage.personalizationEditorTitle', '用户画像 (USER.md)')
-          : t('settingsPage.soulEditorTitle', '人格与原则 (SOUL.md)')}
+        title={
+          file === 'USER.md'
+            ? t('settingsPage.personalizationEditorTitle', '用户画像 (USER.md)')
+            : file === 'SOUL.md'
+              ? t('settingsPage.soulEditorTitle', '人格与原则 (SOUL.md)')
+              : t('settingsPage.identityEditorTitle', 'Agent 身份 (IDENTITY.md)')
+        }
         description={
           filePath
             ? t('settingsPage.personalizationPath', '文件：{{path}}', { path: filePath })
