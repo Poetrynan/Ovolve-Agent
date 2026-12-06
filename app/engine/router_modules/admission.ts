@@ -749,11 +749,49 @@ export class RouterAdmissionMixin {
 
     const report: any = await this.compactor.fold(this.session_id, messages, manual);
     if (report.ok) {
+      // Advance fold lineage counter so prompt-cache scopes track the new fold generation.
+      if (typeof this.compactor?.note_folded === "function") {
+        this.compactor.note_folded();
+      }
+      // Invalidate compacted skill-catalog carriers so the next turn self-heals cleanly
+      // without stale carrier references or system-prefix thrash.
+      try {
+        (this as any)._skill_prefix_snapshot?.pruneAfterCompaction?.();
+      } catch {
+        // fail-open
+      }
       // Tighten loop detection for the next few steps. Compaction just removed
       // the model's short-term record of what it already tried, which is
       // exactly when it is most likely to walk back into a dead end it had
       // already found — and least able to notice by itself.
       this.loop_detector.note_compaction();
+      // Record compaction in the active trajectory ledger.
+      try {
+        (this as any).trajectory?.emit?.("context.compacted", {
+          manual,
+          strategy: report.value?.strategy,
+          tokens_before: report.value?.tokensBefore,
+          tokens_after: report.value?.estimatedTokensAfter,
+          memory_flushed: report.value?.memoryFlushed,
+          files_touched: report.value?.filesTouched ?? 0,
+        });
+      } catch {
+        // fail-open
+      }
+      // Post-compaction memory reconcile hook: sweep expired entries so post-fold
+      // recall never pulls stale memories back into the fresh context window.
+      try {
+        const { get_memory_domain } = await import("../memory_domain.js");
+        const swept = get_memory_domain().sweep(pyStr(pyGetAttr(this, "effective_workspace", "")) || "");
+        if (swept > 0) {
+          (this as any).trajectory?.emit?.("memory.reconciled", {
+            trigger: "compaction",
+            expired_swept: swept,
+          });
+        }
+      } catch {
+        // fail-open
+      }
     }
     return report;
   }

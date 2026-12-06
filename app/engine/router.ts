@@ -775,7 +775,7 @@ export class Router {
     //: 定时任务）也可以注册自己的静态脚手架，让缓存断点落在确切
     //: 字节边界而不是整块消息。
     this._stable_prefixes = ROUTER_SEAMS.promptCachePlannerModule().get_stable_prefix_registry();
-    //: Per-router skill-catalog reminder ledger (MiMo-style delta injection).
+    // Per-router skill-catalog reminder ledger (delta injection onto user turns).
     this._skill_prefix_snapshot = new SessionPrefixSnapshot();
     // Per-session, NOT singletons. The compactor accumulates read/modified
     // files and fold counters for one conversation; the queue is this
@@ -792,6 +792,7 @@ export class Router {
     // The compactor emits `context_folded` on the shared bus; tag it with our
     // session so the fold card renders in the right window.
     this.compactor.session_id = this.session_id;
+    this.compactor.workspace = this.workspace || "";
     // Point memory at the workspace the user actually opened. Without this the
     // layer keeps its constructor default of ``os.getcwd()`` forever — nothing
     // in the codebase used to scope it at all — so recall was reading a

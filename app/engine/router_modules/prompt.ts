@@ -22,6 +22,7 @@ import {
   SKILL_CATALOG_PLACEHOLDER,
   MEMORY_PATH_PLACEHOLDER,
   skill_catalog_reminder_enabled,
+  sanitize_prompt_paths,
 } from "../prompt_cache_stability.js";
 
 export const PROMPT_SEAMS = {
@@ -517,14 +518,19 @@ export class RouterPromptMixin {
     // ── MEMORY layer: tier inject + wiki claims + recall + synthesis ──
     const memory_parts: string[] = [];
 
-    // Static memory-path convention (cache-stable); dynamic recalls still follow.
-    if (skill_catalog_reminder_enabled()) {
+    // Static memory-path convention (cache-stable). When the caller delivers
+    // per-turn memory recall via user-message <system-reminder>, keep dynamic
+    // memory_inject / injected_memories out of the system prompt to avoid
+    // duplicating tokens and thrashing the cached prefix.
+    const reminderMode = skill_catalog_reminder_enabled();
+    const memoryViaReminder = Boolean(ctx._memory_via_reminder && reminderMode);
+    if (reminderMode) {
       memory_parts.push(MEMORY_PATH_PLACEHOLDER);
     }
 
     // 1. C1 always-inject tiers (WORKING + LONG_TERM). User-editable,
     //    pre-budgeted, highest trust.
-    const tier_inject = ctx.memory_inject;
+    const tier_inject = memoryViaReminder ? "" : ctx.memory_inject;
     if (tier_inject) {
       memory_parts.push(
         "## Persistent Memory (curated; WORKING + LONG_TERM tiers)\n" +
@@ -549,7 +555,7 @@ export class RouterPromptMixin {
     }
 
     // 3. C3 recalled episodic memory.
-    const injected = ctx.injected_memories || [];
+    const injected = memoryViaReminder ? [] : (ctx.injected_memories || []);
     if (injected && (Array.isArray(injected) ? injected.length > 0 : Boolean(injected))) {
       const body = Array.isArray(injected) ? injected.join("\n") : String(injected);
       memory_parts.push(
@@ -666,7 +672,13 @@ export class RouterPromptMixin {
       }
     }
 
-    const [layered, stable] = loader.render_and_prefix(overrides);
+    const [layeredRaw, stableRaw] = loader.render_and_prefix(overrides);
+    const stable = reminderMode
+      ? sanitize_prompt_paths(stableRaw, { workspace: this.workspace })
+      : stableRaw;
+    const layered = reminderMode && stable !== stableRaw && layeredRaw.startsWith(stableRaw)
+      ? stable + layeredRaw.slice(stableRaw.length)
+      : layeredRaw;
     this._sys_cache_prefix = stable;
     try {
       const scope = this.compactor?.cache_scope?.() ?? "";

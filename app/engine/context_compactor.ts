@@ -134,6 +134,7 @@ import { getEventBus, type Event, type EventBus } from "./event_bus.js";
 import { estimateTokens, BYTES_PER_TOKEN } from "./token_estimate.js";
 import { get_storage as _defaultGetStorage } from "./storage.js";
 import { CredentialCipher } from "./model_registry_impl.js";
+import { build_files_touched_manifest } from "./prompt_cache_stability.js";
 
 // ── python-semantics helpers (house style: file-local) ───────────────────────
 
@@ -578,6 +579,8 @@ export class ContextCompactor {
     prune_window_tokens: number;
     /** 由 Router 注入；本会话 id。 */
     session_id = "";
+    /** 由 Router 注入；用于把 touched 文件归一化成工作区相对路径。 */
+    workspace = "";
     /** 缓存谱系根（Phase 33 联动，见 py 注释）。 */
     _lineage_root = "";
     _fold_count = 0;
@@ -1046,12 +1049,18 @@ export class ContextCompactor {
                 if (!meetsFloor(summary!)) floorEnforced = true;
             }
 
-            // 占位行 / 受保护区块原样拼进摘要正文（三层产出的摘要都要过这一步）。
+            // 占位行 / 受保护区块 / 触达文件清单原样拼进摘要正文（三层产出的摘要都要过这一步）。
             if (pyTruth(protectedLines)) {
                 summary = `${summary}\n\n${PROTECTED_BLOCK_SECTION_TITLE}\n` + protectedLines.join("\n");
             }
             if (pyTruth(preserved)) {
                 summary = `${summary}\n\n${PRESERVED_SECTION_TITLE}\n` + preserved.join("\n");
+            }
+            const filesManifest = build_files_touched_manifest(this._read_files, this._modified_files, {
+                workspace: this.workspace || undefined,
+            });
+            if (filesManifest) {
+                summary = `${summary}\n\n${filesManifest}`;
             }
 
             const estimatedAfter = this.estimate_tokens(summary!);
@@ -1084,6 +1093,7 @@ export class ContextCompactor {
                 "oversizedReplaced": oversized,
                 "preservedArtifacts": preserved.length,
                 "protectedBlocks": protectedLines.length,
+                "filesTouched": new Set([...this._read_files, ...this._modified_files]).size,
                 // 地板审计：这次折叠是自然降级还是被地板强压过、折叠后空闲还剩多少。
                 "reserveFloor": floor,
                 "freeTokensAfter": Math.max(0, this.usable_tokens - footprintAfter),

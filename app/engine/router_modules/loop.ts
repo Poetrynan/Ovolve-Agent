@@ -740,6 +740,7 @@ export class RouterLoopMixin {
     context["_moa_requested"] = _moa_requested;
     this._benchmark_mode = pyTruth(dictGet(context, "benchmark"));
 
+    context["_memory_via_reminder"] = true;
     const system_prompt = pyStr(this.get_system_prompt(context))
       + pyStr(this._skill_guidance_block(context));
     this._sync_turn_cache_prefix(system_prompt);
@@ -756,38 +757,43 @@ export class RouterLoopMixin {
       messages.push({ role: "user", content: this._compose_user_content(msg, context) });
     }
 
-    // MiMo-style skill catalogue delta: keep TOOLS as a static placeholder and
-    // append <system-reminder> deltas onto the latest user message so the
-    // cached system prefix stays byte-stable across skill install/enable.
+    // Incremental skill-catalog deltas & per-turn memory recall ride on the
+    // latest user message as <system-reminder> so the cached system prefix
+    // stays byte-stable across skill changes and memory recalls.
     try {
       const {
         skill_catalog_reminder_enabled,
         parse_catalog_entries,
         build_memory_reminder,
         attach_memory_reminder,
+        sanitize_prompt_paths,
       } = await import("../prompt_cache_stability.js");
-      if (skill_catalog_reminder_enabled() && this._skill_prefix_snapshot) {
-        let block = "";
-        try {
-          block = (await this.skills?.render_available_skills_prompt?.()) || "";
-        } catch {
-          block = "";
+      if (skill_catalog_reminder_enabled()) {
+        if (this._skill_prefix_snapshot) {
+          let block = "";
+          try {
+            block = (await this.skills?.render_available_skills_prompt?.()) || "";
+          } catch {
+            block = "";
+          }
+          if (block) {
+            const catalog = parse_catalog_entries(block);
+            this._skill_prefix_snapshot.apply(messages, catalog);
+          }
         }
-        if (block) {
-          const catalog = parse_catalog_entries(block);
-          this._skill_prefix_snapshot.apply(messages, catalog);
+        // Per-request memory recall rides on the latest user message only.
+        const memSections: string[] = [];
+        const inject = dictGet(context, "memory_inject");
+        if (inject) memSections.push(String(inject));
+        const recalled = dictGet(context, "injected_memories");
+        if (Array.isArray(recalled) && recalled.length) memSections.push(recalled.map(String).join("\n"));
+        else if (recalled) memSections.push(String(recalled));
+        if (memSections.length) {
+          const sanitized = memSections.map((s) =>
+            sanitize_prompt_paths(s, { workspace: this.workspace }),
+          );
+          attach_memory_reminder(messages, build_memory_reminder(sanitized));
         }
-      }
-      // Per-request memory recall rides on the latest user message only (not
-      // baked into the cached system prefix).
-      const memSections: string[] = [];
-      const inject = dictGet(context, "memory_inject");
-      if (inject) memSections.push(String(inject));
-      const recalled = dictGet(context, "injected_memories");
-      if (Array.isArray(recalled) && recalled.length) memSections.push(recalled.map(String).join("\n"));
-      else if (recalled) memSections.push(String(recalled));
-      if (memSections.length) {
-        attach_memory_reminder(messages, build_memory_reminder(memSections));
       }
     } catch {
       // fail-open: missing catalogue must not kill the turn

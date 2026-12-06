@@ -1,15 +1,17 @@
 /**
- * prompt_cache_stability.ts — M4：System Prompt 零漂移（MiMo-Code PR #2840 / #2689 实证）。
+ * prompt_cache_stability.ts — System Prompt cache stability and incremental reminders.
  *
- *   1. Skill 目录迁出 System Prompt：TOOLS 层只放静态占位；目录以 `<system-reminder>`（skillReminder）
- *      增量下发 —— 只在新 Skill 安装/启用、或首次触发匹配时，附到「当轮」用户消息末尾。
- *      已下发的提醒按载体消息的原文哈希记账（SessionPrefixSnapshot），后续每轮在同一位置
- *      原样重放 → 历史前缀逐字节不变，Anthropic / DeepSeek / OpenAI 的 Cached Token 最大化命中。
- *      载体被压缩掉时自愈：对应条目视为未下发，下一轮重新提醒。
- *   2. Memory 静态路径占位：System Prompt 只放固定目录约定；按需召回的记忆带时间戳沉降到
- *      最新用户消息后的 `<system-reminder>`（仅作用于本次请求，不写历史）。
+ *   1. Skill catalog outside System Prompt: TOOLS keeps a static placeholder; deltas are
+ *      delivered as `<system-reminder>` on the latest user message and tracked per carrier
+ *      message hash (`SessionPrefixSnapshot`) so historical prefixes stay byte-identical
+ *      and self-heal after compaction drops old carriers.
+ *   2. Static memory path convention: System Prompt carries only static path placeholders
+ *      (with host absolute paths normalized); per-turn recalled memories ride on the latest
+ *      user message as a dated `<system-reminder>`.
  */
 import * as crypto from "node:crypto";
+import * as os from "node:os";
+import * as path from "node:path";
 
 export const REMINDER_OPEN = "<system-reminder>";
 export const REMINDER_CLOSE = "</system-reminder>";
@@ -81,6 +83,101 @@ export function build_memory_reminder(sections: string[], at: Date = new Date())
   return `${REMINDER_OPEN}\n[按需召回 @ ${at.toISOString()}]\n\n${body.join("\n\n")}\n${REMINDER_CLOSE}`;
 }
 
+function _escape_regex(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function _replace_path_prefix(text: string, absRoot: string, placeholder: string): string {
+  const trimmed = absRoot.trim().replace(/[\\/]+$/, "");
+  if (!trimmed || trimmed === "/" || /^[A-Za-z]:$/.test(trimmed)) return text;
+  const variants = new Set<string>([
+    trimmed,
+    trimmed.replace(/\\/g, "/"),
+    trimmed.replace(/\//g, "\\"),
+  ]);
+  const isWin = process.platform === "win32" || /^[A-Za-z]:[\\/]/.test(trimmed);
+  let out = text;
+  for (const v of variants) {
+    if (!v) continue;
+    const re = new RegExp(_escape_regex(v) + "(?=$|[\\\\/\\s\"'`\\)\\],:;])", isWin ? "gi" : "g");
+    out = out.replace(re, placeholder);
+  }
+  return out;
+}
+
+/**
+ * Normalize machine-specific absolute workspace and home directory paths into
+ * cache-stable placeholders (`<workspace>` and `~`) so cached prompt prefixes
+ * do not drift across worktrees or user profiles.
+ */
+export function sanitize_prompt_paths(
+  text: string,
+  opts: { workspace?: string | null; homeDir?: string | null } = {},
+): string {
+  if (!text) return text;
+  let out = text;
+  const ws = opts.workspace ? path.resolve(opts.workspace) : "";
+  const home = opts.homeDir !== undefined ? (opts.homeDir || "") : os.homedir();
+  // Replace the longer/more specific prefix first (workspace is often inside home).
+  const pairs: Array<[string, string]> = [];
+  if (ws) pairs.push([ws, "<workspace>"]);
+  if (home) pairs.push([path.resolve(home), "~"]);
+  pairs.sort((a, b) => b[0].length - a[0].length);
+  for (const [root, placeholder] of pairs) {
+    out = _replace_path_prefix(out, root, placeholder);
+  }
+  return out;
+}
+
+function _xml_escape(s: string): string {
+  return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function _relative_posix(filePath: string, workspace?: string | null): string {
+  const raw = String(filePath || "").trim();
+  if (!raw) return "";
+  if (workspace) {
+    const ws = path.resolve(workspace);
+    const abs = path.isAbsolute(raw) ? raw : path.resolve(ws, raw);
+    const rel = path.relative(ws, abs);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      return rel.replaceAll("\\", "/");
+    }
+  }
+  return sanitize_prompt_paths(raw, { workspace }).replaceAll("\\", "/");
+}
+
+/**
+ * Build a compact `<files-touched>` manifest for post-compaction summaries so
+ * subsequent turns know which files were read or modified without leaking raw paths.
+ */
+export function build_files_touched_manifest(
+  readFiles: Iterable<string>,
+  modifiedFiles: Iterable<string>,
+  opts: { workspace?: string | null; limit?: number } = {},
+): string {
+  const limit = Math.max(1, opts.limit ?? 10);
+  const touched = new Map<string, string[]>();
+  const add = (file: string, action: string) => {
+    const rel = _relative_posix(file, opts.workspace);
+    if (!rel) return;
+    const events = touched.get(rel) ?? [];
+    if (events[events.length - 1] !== action) events.push(action);
+    touched.delete(rel);
+    touched.set(rel, events);
+  };
+  for (const f of readFiles) add(f, "read");
+  for (const f of modifiedFiles) add(f, "edited");
+  const items = Array.from(touched.entries()).slice(-limit);
+  if (!items.length) return "";
+  return [
+    "<files-touched>",
+    "These files were read or edited earlier in this session; re-read before editing if needed.",
+    ...items.map(([file, events]) => `- ${_xml_escape(file)} (${events.join(", then ")})`),
+    "</files-touched>",
+  ].join("\n");
+}
+
 function _content_text(content: unknown): string | null {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -113,6 +210,34 @@ export class SessionPrefixSnapshot {
 
   get size(): number {
     return this.carriers.size;
+  }
+
+  /**
+   * Drop carriers whose user messages were removed during compaction (or clear
+   * all carriers when `survivingMessages` is omitted) so the next turn re-emits
+   * the current catalog cleanly without stale prefix assumptions.
+   */
+  pruneAfterCompaction(survivingMessages?: Array<Record<string, any>>): number {
+    if (!survivingMessages) {
+      const removed = this.carriers.size;
+      this.carriers.clear();
+      return removed;
+    }
+    const present = new Set<string>();
+    for (const m of survivingMessages) {
+      if (m?.role !== "user") continue;
+      const text = _content_text(m.content);
+      if (text === null) continue;
+      present.add(_hash(this._strip(text)));
+    }
+    let dropped = 0;
+    for (const k of [...this.carriers.keys()]) {
+      if (!present.has(k)) {
+        this.carriers.delete(k);
+        dropped += 1;
+      }
+    }
+    return dropped;
   }
 
   /**
