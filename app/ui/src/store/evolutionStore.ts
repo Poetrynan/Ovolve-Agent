@@ -111,9 +111,26 @@ export interface ProposalCounts {
  *  shared `error` string let ~10 writers clobber each other — a background
  *  history refetch failing would erase the decide() failure the user needs to
  *  read, and vice versa. */
-export type ErrorSource = 'load' | 'mode' | 'history' | 'decide' | 'mine'
+export type ErrorSource = 'load' | 'mode' | 'history' | 'decide' | 'mine' | 'loops'
 
 export type EvolutionErrors = Partial<Record<ErrorSource, string>>
+
+export type CriticMode = 'off' | 'shadow' | 'enforce'
+
+export interface LoopBlock {
+  auto: boolean
+  interval_days: number
+}
+
+/** Dream / Distill auto schedules + Critic mode (server `/api/evolution/loops`). */
+export interface EvolutionLoops {
+  dream: LoopBlock
+  distill: LoopBlock
+  critic: { mode: CriticMode }
+  writeEnabled: boolean
+  lastDreamAt: number
+  lastDistillAt: number
+}
 
 interface EvolutionState {
   mode: EvolutionMode
@@ -127,6 +144,8 @@ interface EvolutionState {
   validModes: EvolutionMode[]
   /** Real thresholds for `mode`. Never hardcode these in copy. */
   policy: EvolutionPolicy
+  loops: EvolutionLoops
+  loopsSaving: boolean
   /** status === 'pending', ordered hits DESC — the review queue. */
   pending: Proposal[]
   /** How many proposals await review. Tracked separately from `pending.length`
@@ -172,6 +191,12 @@ interface EvolutionState {
 
   fetchPending: () => Promise<void>
   fetchMode: () => Promise<void>
+  fetchLoops: () => Promise<void>
+  setLoops: (patch: {
+    dream?: Partial<LoopBlock>
+    distill?: Partial<LoopBlock>
+    critic?: { mode: CriticMode }
+  }) => Promise<void>
   fetchHistory: (limit?: number) => Promise<void>
   setMode: (mode: EvolutionMode) => Promise<void>
   /** `draft` overrides the machine-composed text when the user edited it. */
@@ -239,6 +264,15 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
   modeSeq: 0,
   validModes: ['off', 'cautious', 'active'],
   policy: {},
+  loops: {
+    dream: { auto: false, interval_days: 7 },
+    distill: { auto: false, interval_days: 30 },
+    critic: { mode: 'shadow' },
+    writeEnabled: true,
+    lastDreamAt: 0,
+    lastDistillAt: 0,
+  },
+  loopsSaving: false,
   pending: [],
   openCount: 0,
   history: [],
@@ -349,6 +383,72 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
       }))
     } catch (e: any) {
       set((s) => ({ errors: withError(s.errors, 'mode', msg(e)) }))
+    }
+  },
+
+  fetchLoops: async () => {
+    try {
+      const d = await fetchJson<Partial<EvolutionLoops>>(`${API_BASE}/api/evolution/loops`)
+      set((s) => ({
+        loops: {
+          dream: {
+            auto: Boolean(d?.dream?.auto),
+            interval_days: Number(d?.dream?.interval_days ?? 7) || 7,
+          },
+          distill: {
+            auto: Boolean(d?.distill?.auto),
+            interval_days: Number(d?.distill?.interval_days ?? 30) || 30,
+          },
+          critic: {
+            mode: (['off', 'shadow', 'enforce'].includes(String(d?.critic?.mode))
+              ? d!.critic!.mode
+              : 'shadow') as CriticMode,
+          },
+          writeEnabled: d?.writeEnabled !== false,
+          lastDreamAt: Number(d?.lastDreamAt ?? 0) || 0,
+          lastDistillAt: Number(d?.lastDistillAt ?? 0) || 0,
+        },
+        errors: withoutError(s.errors, 'loops'),
+      }))
+    } catch (e: any) {
+      set((s) => ({ errors: withError(s.errors, 'loops', msg(e)) }))
+    }
+  },
+
+  setLoops: async (patch) => {
+    set({ loopsSaving: true })
+    try {
+      const d = await sendJson<Partial<EvolutionLoops>>(
+        `${API_BASE}/api/evolution/loops`,
+        'PUT',
+        patch,
+      )
+      set((s) => ({
+        loops: {
+          ...s.loops,
+          dream: {
+            auto: Boolean(d?.dream?.auto ?? s.loops.dream.auto),
+            interval_days: Number(d?.dream?.interval_days ?? s.loops.dream.interval_days) || 7,
+          },
+          distill: {
+            auto: Boolean(d?.distill?.auto ?? s.loops.distill.auto),
+            interval_days: Number(d?.distill?.interval_days ?? s.loops.distill.interval_days) || 30,
+          },
+          critic: {
+            mode: (['off', 'shadow', 'enforce'].includes(String(d?.critic?.mode ?? s.loops.critic.mode))
+              ? (d?.critic?.mode ?? s.loops.critic.mode)
+              : s.loops.critic.mode) as CriticMode,
+          },
+        },
+        loopsSaving: false,
+        errors: withoutError(s.errors, 'loops'),
+      }))
+      await get().fetchLoops()
+    } catch (e: any) {
+      set((s) => ({
+        loopsSaving: false,
+        errors: withError(s.errors, 'loops', msg(e)),
+      }))
     }
   },
 

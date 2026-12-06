@@ -631,7 +631,16 @@ export function MemorySettings() {
         root={root}
         onChanged={() => void refresh(query, root, statusFilter)}
       />
-      <DreamLogPanel root={root} />
+
+      <div className="space-y-2">
+        <div className="px-0.5">
+          <h4 className="text-xs font-bold tracking-tight text-foreground">记忆整合</h4>
+          <p className="text-[11px] text-muted-foreground">
+            空闲 Dream 与 Auto Dream 的运行账本。自动调度开关在「自进化 → 学习设置」。
+          </p>
+        </div>
+        <DreamLogPanel root={root} />
+      </div>
 
     </div>
   )

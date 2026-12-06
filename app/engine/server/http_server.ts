@@ -229,6 +229,8 @@ import {
   handle_evolution_mine,
   handle_evolution_get_mode,
   handle_evolution_set_mode,
+  handle_evolution_get_loops,
+  handle_evolution_set_loops,
   handle_browser_tabs,
   handle_browser_claim,
 } from "./http_server_s9.js";
@@ -397,6 +399,8 @@ export function buildHandlerRegistry(wsHandler?: WebSocketHandler): HandlerRegis
     handle_evolution_mine,
     handle_evolution_get_mode,
     handle_evolution_set_mode,
+    handle_evolution_get_loops,
+    handle_evolution_set_loops,
     handle_browser_tabs,
     handle_browser_claim,
     handle_websocket: (req: WebRequest): Promise<WebResponse> => {
@@ -1188,6 +1192,34 @@ export async function run_server(
     }
   } catch (e) {
     console.log(`[evolution] nightly heartbeat skipped: ${e instanceof Error ? e.message : e}`);
+  }
+
+  try {
+    const { set_memory_write_disabled_from_config } = await import("../memory_write_gate.js");
+    set_memory_write_disabled_from_config(config);
+    const { start_auto_dream_distill } = await import("../auto_dream_distill.js");
+    const { dbDir } = await import("../user_dirs.js");
+    const { get_memory_layer } = await import("../memory_layer.js");
+    start_auto_dream_distill({
+      get_config: () => SERVER_STATE._CONFIG || config,
+      db_dir: dbDir(),
+      run_dream: async () => {
+        const layer = get_memory_layer().for_root(wsRoot);
+        if (layer && typeof layer.dream_consolidate === "function") {
+          await layer.dream_consolidate();
+        }
+      },
+      run_distill: async () => {
+        const evolution = await import("../evolution.js");
+        const engine = evolution.get_evolution_engine(wsRoot);
+        const made = engine?.maybe_mine?.() || [];
+        return Array.isArray(made) ? made.length : 0;
+      },
+      log: (msg, extra) => console.log(msg, extra || ""),
+    });
+    console.log("[evolution] auto dream/distill scheduler started (defaults auto=false)");
+  } catch (e) {
+    console.log(`[evolution] auto dream/distill skipped: ${e instanceof Error ? e.message : e}`);
   }
 
   try {

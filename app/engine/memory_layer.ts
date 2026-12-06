@@ -2158,6 +2158,12 @@ export class MemoryLayer {
         let beat: AbortController | null = null;
         const t0 = Date.now() / 1000;
         try {
+            const { check_memory_write } = await import("./memory_write_gate.js");
+            const gated = check_memory_write("dream_consolidate");
+            if (gated) {
+                pyPrint(`[dream] 跳过：${gated.detail}`);
+                return;
+            }
             const since = Math.floor(Date.now() / 1000) - DreamConsolidator.LOOKBACK_SECONDS;
             const recent = this._dream_pool(since);
             if (recent.length < 3) {

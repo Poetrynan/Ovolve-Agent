@@ -46,6 +46,11 @@ export function is_memory_write_disabled(): boolean {
   return _config_locked || _env_locked() || _holders.size > 0;
 }
 
+/** Positive accessor — business code should prefer this over the double-negative config field. */
+export function is_memory_write_enabled(): boolean {
+  return !is_memory_write_disabled();
+}
+
 export function lock_reasons(): string[] {
   const out: string[] = [];
   if (_config_locked) out.push("config:memory.disable_write");

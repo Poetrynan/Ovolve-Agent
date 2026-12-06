@@ -708,6 +708,74 @@ export async function handle_evolution_set_mode(request: RequestLike): Promise<R
   return json_response({ mode: engine.mode });
 }
 
+// ── Handler: GET/PUT /api/evolution/loops (dream / distill / critic) ─────────
+export async function handle_evolution_get_loops(_request: RequestLike): Promise<ResponseLike> {
+  const { parse_loop_config, load_auto_loop_state } = await import("../auto_dream_distill.js");
+  const { dbDir } = await import("../user_dirs.js");
+  const { is_memory_write_enabled } = await import("../memory_write_gate.js");
+  const loops = parse_loop_config(SERVER_STATE._CONFIG || {});
+  const state = load_auto_loop_state(dbDir());
+  return json_response({
+    ...loops,
+    writeEnabled: is_memory_write_enabled(),
+    lastDreamAt: state.last_dream_ms ? Math.floor(state.last_dream_ms / 1000) : 0,
+    lastDistillAt: state.last_distill_ms ? Math.floor(state.last_distill_ms / 1000) : 0,
+  });
+}
+
+export async function handle_evolution_set_loops(request: RequestLike): Promise<ResponseLike> {
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    return json_response({ error: "invalid JSON" }, 400);
+  }
+  const { parse_loop_config } = await import("../auto_dream_distill.js");
+  const { CRITIC_MODES } = await import("../critic_review.js");
+  const cfg = SERVER_STATE._CONFIG || {};
+  if (!cfg["dream"] || typeof cfg["dream"] !== "object") cfg["dream"] = {};
+  if (!cfg["distill"] || typeof cfg["distill"] !== "object") cfg["distill"] = {};
+  if (!cfg["critic"] || typeof cfg["critic"] !== "object") cfg["critic"] = {};
+  const dream = cfg["dream"] as Record<string, unknown>;
+  const distill = cfg["distill"] as Record<string, unknown>;
+  const critic = cfg["critic"] as Record<string, unknown>;
+
+  if (body.dream && typeof body.dream === "object") {
+    if ("auto" in body.dream) dream["auto"] = Boolean(body.dream.auto);
+    if ("interval_days" in body.dream) {
+      const n = Number(body.dream.interval_days);
+      if (!Number.isFinite(n) || n <= 0) return json_response({ error: "bad dream.interval_days" }, 400);
+      dream["interval_days"] = Math.floor(n);
+    }
+  }
+  if (body.distill && typeof body.distill === "object") {
+    if ("auto" in body.distill) distill["auto"] = Boolean(body.distill.auto);
+    if ("interval_days" in body.distill) {
+      const n = Number(body.distill.interval_days);
+      if (!Number.isFinite(n) || n <= 0) return json_response({ error: "bad distill.interval_days" }, 400);
+      distill["interval_days"] = Math.floor(n);
+    }
+  }
+  if (body.critic && typeof body.critic === "object" && "mode" in body.critic) {
+    const mode = String(body.critic.mode || "").trim().toLowerCase();
+    if (!(CRITIC_MODES as readonly string[]).includes(mode)) {
+      return json_response({ error: `bad critic.mode`, validModes: [...CRITIC_MODES] }, 400);
+    }
+    critic["mode"] = mode;
+  }
+
+  const cp = get_seam("config_persister");
+  if (cp && typeof cp.persist_config === "function") {
+    try {
+      cp.persist_config();
+    } catch (e: any) {
+      return json_response({ error: `could not persist: ${exc_str(e)}` }, 500);
+    }
+  }
+  const loops = parse_loop_config(cfg);
+  return json_response(loops);
+}
+
 // ── Module Helper: _claim_session_manager (7910–7922) ───────────────────────
 export function _claim_session_manager(): any {
   try {

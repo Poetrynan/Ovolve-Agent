@@ -20,10 +20,11 @@ import { readGate } from '@/lib/gateReport'
 import { Badge } from '@components/ui/badge'
 import { Button } from '@components/ui/button'
 import { Card, CardContent } from '@components/ui/card'
+import { Switch } from '@components/ui/switch'
 import { SegmentedControl, type Segment } from '@components/ui/SegmentedControl'
 import { HabitProposalCard } from '@components/evolution/HabitProposalCard'
 import { MciTrendChart } from '@components/evolution/MciTrendChart'
-import { useEvolutionStore, type EvolutionMode, type Proposal } from '@store/evolutionStore'
+import { useEvolutionStore, type EvolutionMode, type CriticMode, type Proposal } from '@store/evolutionStore'
 import { useApprovalsStore, type ApprovalSkillCandidate } from '@store/approvalsStore'
 import { useSkillStore } from '@store/skillStore'
 import { relativeTime, useSessionListStore } from '@store/sessionListStore'
@@ -42,6 +43,7 @@ export default function EvolutionPage() {
   const {
     mode, policy, pending, history, counts, loading, loaded, refreshing, mining,
     errors, busyIds, lastDecision,
+    loops, loopsSaving, fetchLoops, setLoops,
     mciGoal, mciProbe, mciLoading, mciErrors, fetchMciHistory,
     fetchPending, fetchMode, fetchHistory, setMode, decide, mine, undoProposal, clearError, dismissDecision,
   } = useEvolutionStore()
@@ -66,12 +68,13 @@ export default function EvolutionPage() {
 
   useEffect(() => {
     void fetchMode()
+    void fetchLoops()
     void fetchPending()
     void fetchHistory()
     void fetchApprovals()
     // MCI 曲线与工作区无关（metrics 是全局口径），但放进这里以便切换工作区时刷新。
     void fetchMciHistory()
-  }, [fetchMode, fetchPending, fetchHistory, fetchApprovals, fetchMciHistory, activeWorkspace])
+  }, [fetchMode, fetchLoops, fetchPending, fetchHistory, fetchApprovals, fetchMciHistory, activeWorkspace])
 
   useEffect(() => () => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current)
@@ -578,6 +581,73 @@ export default function EvolutionPage() {
                 {mode === 'off' &&
                   '系统暂停在后台自动分析执行日志并生成新建议。您在对话中明确发起的纠偏与习惯指定不受影响，仍会就地生成卡片。'}
               </p>
+            </div>
+          </div>
+
+          {/* Auto Dream / Distill / Critic */}
+          <div className="p-4 rounded-xl border border-border/80 bg-card shadow-2xs space-y-4">
+            <div className="space-y-0.5">
+              <h3 className="text-xs font-bold tracking-tight text-foreground">后台自进化循环</h3>
+              <p className="text-[11px] text-muted-foreground">
+                Dream 整合记忆提案；Distill 挖掘可复用习惯。自动触发默认关闭，写入锁开启时两者都会跳过。
+              </p>
+            </div>
+            {errors.loops && (
+              <div className="text-xs text-destructive">{errors.loops}</div>
+            )}
+            {!loops.writeEnabled && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-400">
+                记忆写入已锁定（write-gate），自动 Dream / Distill 不会执行。
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-3 py-1 border-t border-border/40">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-foreground">Auto Dream</div>
+                <div className="text-[11px] text-muted-foreground">
+                  每 {loops.dream.interval_days} 天整合一次 · 上次{' '}
+                  {loops.lastDreamAt ? relativeTime(loops.lastDreamAt) : '从未'}
+                </div>
+              </div>
+              <Switch
+                checked={loops.dream.auto}
+                disabled={loopsSaving || !loops.writeEnabled}
+                onCheckedChange={(v) => void setLoops({ dream: { auto: v } })}
+                aria-label="Auto Dream"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 py-1 border-t border-border/40">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-foreground">Auto Distill</div>
+                <div className="text-[11px] text-muted-foreground">
+                  每 {loops.distill.interval_days} 天挖掘一次 · 上次{' '}
+                  {loops.lastDistillAt ? relativeTime(loops.lastDistillAt) : '从未'}
+                </div>
+              </div>
+              <Switch
+                checked={loops.distill.auto}
+                disabled={loopsSaving || !loops.writeEnabled}
+                onCheckedChange={(v) => void setLoops({ distill: { auto: v } })}
+                aria-label="Auto Distill"
+              />
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-1 border-t border-border/40">
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-xs font-medium text-foreground">完成前 Critic</div>
+                <div className="text-[11px] text-muted-foreground">
+                  shadow 只记账；enforce 会因 REVISE/REJECT 改写任务结局
+                </div>
+              </div>
+              <SegmentedControl
+                segments={[
+                  { id: 'off', label: '关闭' },
+                  { id: 'shadow', label: '影子' },
+                  { id: 'enforce', label: '强制' },
+                ] as Segment[]}
+                value={loops.critic.mode}
+                onChange={(v) => void setLoops({ critic: { mode: v as CriticMode } })}
+                layoutId="evolution-critic-mode"
+                className="self-start sm:self-center min-w-[180px]"
+              />
             </div>
           </div>
 
