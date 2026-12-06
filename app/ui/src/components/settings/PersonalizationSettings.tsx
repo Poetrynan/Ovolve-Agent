@@ -14,8 +14,9 @@ interface DraftState {
   baseline: string
   draft: string
   filePath: string
+  activeFile: string
   loaded: boolean
-  setLoaded: (content: string, filePath: string) => void
+  setLoaded: (file: string, content: string, filePath: string) => void
   setDraft: (content: string) => void
   markSaved: (content: string) => void
 }
@@ -24,10 +25,13 @@ const useDraft = create<DraftState>((set, get) => ({
   baseline: '',
   draft: '',
   filePath: '',
+  activeFile: 'USER.md',
   loaded: false,
-  setLoaded: (content, filePath) => {
-    const dirty = get().draft !== get().baseline && get().loaded
+  setLoaded: (file, content, filePath) => {
+    const sameFile = get().activeFile === file
+    const dirty = sameFile && get().draft !== get().baseline && get().loaded
     set({
+      activeFile: file,
       baseline: content,
       draft: dirty && get().baseline === content ? get().draft : content,
       filePath,
@@ -38,21 +42,25 @@ const useDraft = create<DraftState>((set, get) => ({
   markSaved: (content) => set({ baseline: content, draft: content }),
 }))
 
+type IdentityFile = 'USER.md' | 'SOUL.md'
+
 export function PersonalizationSettings() {
   const { t } = useTranslation()
   const { baseline, draft, filePath, loaded, setLoaded, setDraft, markSaved } = useDraft()
-  const [loading, setLoading] = useState(!loaded)
+  const [file, setFile] = useState<IdentityFile>('USER.md')
+  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    apiFetch(`${API_BASE}/api/identity?file=USER.md`)
+    setError(null)
+    apiFetch(`${API_BASE}/api/identity?file=${encodeURIComponent(file)}`)
       .then(async (r) => {
         const d = await r.json().catch(() => ({}))
         if (!r.ok) throw new Error(d?.error || `HTTP ${r.status}`)
-        if (!cancelled) setLoaded(String(d.content ?? ''), String(d.path ?? ''))
+        if (!cancelled) setLoaded(file, String(d.content ?? ''), String(d.path ?? ''))
       })
       .catch((e: any) => {
         if (!cancelled) setError(e?.message || String(e))
@@ -61,7 +69,7 @@ export function PersonalizationSettings() {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [setLoaded])
+  }, [file, setLoaded])
 
   const dirty = draft !== baseline
   const save = async () => {
@@ -71,7 +79,7 @@ export function PersonalizationSettings() {
       const r = await apiFetch(`${API_BASE}/api/identity`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ file: 'USER.md', content: draft }),
+        body: JSON.stringify({ file, content: draft }),
       })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(d?.error || `HTTP ${r.status}`)
@@ -88,12 +96,30 @@ export function PersonalizationSettings() {
       title={t('settingsPage.personalizationTitle', '个性化')}
       description={t(
         'settingsPage.personalizationDesc',
-        '写入工作区 USER.md：告诉 Agent 你是谁、偏好什么。对所有会话生效。',
+        '写入工作区 USER.md / SOUL.md：告诉 Agent 你是谁、它该如何行事。',
       )}
     >
+      <div className="px-4 sm:px-5 pt-3 flex items-center gap-2">
+        {(['USER.md', 'SOUL.md'] as IdentityFile[]).map((f) => (
+          <button
+            key={f}
+            type="button"
+            onClick={() => setFile(f)}
+            className={
+              file === f
+                ? 'h-7 px-2.5 rounded-lg text-[11px] font-semibold bg-card border border-border/60 shadow-2xs'
+                : 'h-7 px-2.5 rounded-lg text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/40'
+            }
+          >
+            {f}
+          </button>
+        ))}
+      </div>
       <SettingRow
         icon={User}
-        title={t('settingsPage.personalizationEditorTitle', '用户画像 (USER.md)')}
+        title={file === 'USER.md'
+          ? t('settingsPage.personalizationEditorTitle', '用户画像 (USER.md)')
+          : t('settingsPage.soulEditorTitle', '人格与原则 (SOUL.md)')}
         description={
           filePath
             ? t('settingsPage.personalizationPath', '文件：{{path}}', { path: filePath })
@@ -117,7 +143,7 @@ export function PersonalizationSettings() {
             {error}
           </div>
         )}
-        {loading && !loaded ? (
+        {loading ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground py-6 justify-center">
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
             {t('common.loading', '加载中…')}
@@ -129,7 +155,7 @@ export function PersonalizationSettings() {
             rows={14}
             spellCheck={false}
             className="w-full rounded-xl border border-border/60 bg-background/80 px-3 py-2.5 text-xs font-mono leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-ring/40 min-h-[220px]"
-            aria-label={t('settingsPage.personalizationEditorTitle', '用户画像 (USER.md)')}
+            aria-label={file}
           />
         )}
         <div className="flex items-center justify-between text-[10px] text-muted-foreground font-mono">

@@ -20,6 +20,7 @@ import {
 import { wrap_untrusted } from "../active_memory.js";
 import {
   SKILL_CATALOG_PLACEHOLDER,
+  MEMORY_PATH_PLACEHOLDER,
   skill_catalog_reminder_enabled,
 } from "../prompt_cache_stability.js";
 
@@ -515,6 +516,11 @@ export class RouterPromptMixin {
 
     // ── MEMORY layer: tier inject + wiki claims + recall + synthesis ──
     const memory_parts: string[] = [];
+
+    // Static memory-path convention (cache-stable); dynamic recalls still follow.
+    if (skill_catalog_reminder_enabled()) {
+      memory_parts.push(MEMORY_PATH_PLACEHOLDER);
+    }
 
     // 1. C1 always-inject tiers (WORKING + LONG_TERM). User-editable,
     //    pre-budgeted, highest trust.
