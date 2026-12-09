@@ -61,9 +61,11 @@ Desktop.ini
 .idea/
 .vscode/
 
-# Local workspace storage
+# Local workspace storage & internal dev plans (never push to GitHub)
 /_local/
 .ovolve/
+docs/superpowers/
+docs/HANDOFF_*.md
 scratch/
 scratch.__todelete/
 tmp/
