@@ -584,7 +584,7 @@ export async function handle_evolution_list_all(request: RequestLike): Promise<R
       }
     }
     return json_response({
-      proposals: engine.list_all ? engine.list_all({ limit }) : [],
+      proposals: engine.list_all ? engine.list_all(limit) : [],
       counts: engine.counts ? engine.counts() : {},
       limit,
     });
@@ -639,7 +639,9 @@ export async function handle_evolution_decide(request: RequestLike): Promise<Res
     }
   }
   const engine = evo.get_evolution_engine(_evolution_workspace_root(request));
-  const result = engine.decide ? engine.decide(proposalId, { accept, draft_override }) : { status: "missing" };
+  const result = engine.decide
+    ? engine.decide(proposalId, accept, draft_override || null)
+    : { status: "missing" };
   const statusCode = result && result.status !== "missing" ? 200 : 404;
   return json_response(result, statusCode);
 }
@@ -1133,6 +1135,141 @@ export async function handle_browser_claim(request: RequestLike): Promise<Respon
     });
   } catch (exc: any) {
     return json_response({ error: `claim endpoint failure: ${exc_str(exc)}` }, 500);
+  }
+}
+
+// ── Evo-X Phase 3 Endpoints ─────────────────────────────────────────────────
+
+async function _resolve_evo_storage(request: RequestLike): Promise<any> {
+  try {
+    const router: any = app_state_require(request.app, ROUTER_KEY);
+    if (router?.storage) return router.storage;
+  } catch {
+    // fallback to singleton storage
+  }
+  try {
+    const { get_storage } = await import("../storage.js");
+    return get_storage();
+  } catch {
+    return null;
+  }
+}
+
+/** GET /api/evolution/overview — calm, plain-language habit & verified repair overview. */
+export async function handle_evolution_overview(request: RequestLike): Promise<ResponseLike> {
+  try {
+    const storage = await _resolve_evo_storage(request);
+    const ws = _evolution_workspace_root(request) || "";
+    const { buildEvoHumanOverview } = await import("../evo_human_overview.js");
+    const overview = buildEvoHumanOverview(storage, { workspaceRoot: ws });
+    return json_response({ ok: true, ...overview });
+  } catch (exc: any) {
+    return json_response({ ok: false, error: exc_str(exc) }, 500);
+  }
+}
+
+/** POST /api/evolution/revoke-session — one-click SAVER transitive cascade revocation. */
+export async function handle_evolution_revoke_session(request: RequestLike): Promise<ResponseLike> {
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    return json_response({ ok: false, error: "invalid JSON body" }, 400);
+  }
+  const sourceKey = py_strip(py_str(py_dict_get(body, "sourceKey", "") || py_dict_get(body, "source_key", "") || py_dict_get(body, "sessionId", "")));
+  if (!sourceKey) {
+    return json_response({ ok: false, error: "sourceKey is required" }, 400);
+  }
+  const reason = py_strip(py_str(py_dict_get(body, "reason", "cascade_revoked_by_user")));
+  try {
+    const storage = await _resolve_evo_storage(request);
+    const { cascadeRevokeBySource } = await import("../evo_safety_guard.js");
+    const report = cascadeRevokeBySource(storage, sourceKey, reason);
+    return json_response({ ok: true, report });
+  } catch (exc: any) {
+    return json_response({ ok: false, error: exc_str(exc) }, 500);
+  }
+}
+
+/** POST /api/evolution/rbc/run — run RBC causal curation over active workspace bullets. */
+export async function handle_evolution_rbc_run(request: RequestLike): Promise<ResponseLike> {
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  try {
+    const storage = await _resolve_evo_storage(request);
+    const ws = _evolution_workspace_root(request) || "";
+    const [{ listPlaybookBullets }, { evaluateBeliefInDomain }, { runRbcCuration }] = await Promise.all([
+      import("../evo_playbook.js"),
+      import("../evo_belief_model.js"),
+      import("../evo_rbc_curator.js"),
+    ]);
+    const bullets = listPlaybookBullets(storage, { workspaceRoot: ws, includeInactive: false });
+    if (!bullets.length) {
+      return json_response({ ok: true, skipped: true, reason: "no active playbook bullets" });
+    }
+    const byId = new Map(bullets.map((b) => [b.id, b]));
+    const report = await runRbcCuration(storage, {
+      workspaceRoot: ws,
+      blockIds: bullets.map((b) => b.id),
+      numTrials: Number(body.numTrials) || Math.max(12, bullets.length + 4),
+      applyDeprecation: body.applyDeprecation !== false,
+      evaluateSubset: (active) => {
+        // Empirical belief-weighted proxy reward when no offline replay harness is supplied
+        let reward = 0.5;
+        for (const id of active) {
+          const b = byId.get(id);
+          if (!b) continue;
+          const ev = evaluateBeliefInDomain(b.belief, b.scopeKey.taskDomain);
+          reward += (ev.mean - 0.5) * 0.4;
+        }
+        return reward;
+      },
+    });
+    return json_response({ ok: true, report });
+  } catch (exc: any) {
+    return json_response({ ok: false, error: exc_str(exc) }, 500);
+  }
+}
+
+/** GET /api/evolution/harness-policy — read germline-locked bounded Meta-Harness policy. */
+export async function handle_evolution_get_harness_policy(request: RequestLike): Promise<ResponseLike> {
+  try {
+    const storage = await _resolve_evo_storage(request);
+    const { loadHarnessPolicy, HARNESS_BOUNDS } = await import("../evo_meta_harness.js");
+    return json_response({ ok: true, policy: loadHarnessPolicy(storage), bounds: HARNESS_BOUNDS });
+  } catch (exc: any) {
+    return json_response({ ok: false, error: exc_str(exc) }, 500);
+  }
+}
+
+/** PUT /api/evolution/harness-policy — update bounded Meta-Harness knobs (rejects germline keys). */
+export async function handle_evolution_set_harness_policy(request: RequestLike): Promise<ResponseLike> {
+  let body: any = {};
+  try {
+    body = await request.json();
+  } catch {
+    return json_response({ ok: false, error: "invalid JSON body" }, 400);
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return json_response({ ok: false, error: "body must be a JSON object" }, 400);
+  }
+  try {
+    const storage = await _resolve_evo_storage(request);
+    const { saveHarnessPolicy } = await import("../evo_meta_harness.js");
+    const res = saveHarnessPolicy(storage, body);
+    if (!res.ok) {
+      return json_response(
+        { ok: false, error: res.error, blockedKeys: res.blockedKeys },
+        403,
+      );
+    }
+    return json_response({ ok: true, policy: res.policy, clampedKeys: res.clampedKeys });
+  } catch (exc: any) {
+    return json_response({ ok: false, error: exc_str(exc) }, 500);
   }
 }
 

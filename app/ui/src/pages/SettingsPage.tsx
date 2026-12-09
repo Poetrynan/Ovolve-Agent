@@ -28,6 +28,7 @@ import { ProviderSettings } from '@components/settings/ProviderSettings'
 import { UtilityModelSettings } from '@components/settings/UtilityModelSettings'
 import { MemorySettings } from '@components/settings/MemorySettings'
 import { PersonalizationSettings } from '@components/settings/PersonalizationSettings'
+import { EvolutionAdvancedSettings } from '@components/settings/EvolutionAdvancedSettings'
 import { MemoryDiagnostics } from '@components/settings/MemoryDiagnostics'
 import { WikiClaims } from '@components/settings/WikiClaims'
 import { HooksSettings } from '@components/settings/HooksSettings'
@@ -1247,6 +1248,7 @@ export default function SettingsPage() {
               )}
             >
               <PersonalizationSettings />
+              <EvolutionAdvancedSettings />
             </SettingSection>
           )}
 

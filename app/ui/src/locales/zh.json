@@ -813,6 +813,8 @@
     "personalizationPathPending": "加载工作区画像…",
     "personalizationDirty": "有未保存修改",
     "personalizationClean": "已与磁盘一致",
+    "evolutionAdvancedTitle": "后台自动整理（高级）",
+    "evolutionAdvancedDesc": "控制后台定期整理、完成前复核与趋势记录。普通日常使用保持默认即可。",
     "appearanceTitle": "外观与主题",
     "appearanceDesc": "定制界面视觉主题与系统交互风格",
     "themeTitle": "主题外观模式",

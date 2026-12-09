@@ -232,6 +232,11 @@ import {
   handle_evolution_get_loops,
   handle_evolution_set_loops,
   handle_evolution_run_loop,
+  handle_evolution_overview,
+  handle_evolution_revoke_session,
+  handle_evolution_rbc_run,
+  handle_evolution_get_harness_policy,
+  handle_evolution_set_harness_policy,
   handle_identity_get,
   handle_identity_put,
   handle_browser_tabs,
@@ -405,6 +410,11 @@ export function buildHandlerRegistry(wsHandler?: WebSocketHandler): HandlerRegis
     handle_evolution_get_loops,
     handle_evolution_set_loops,
     handle_evolution_run_loop,
+    handle_evolution_overview,
+    handle_evolution_revoke_session,
+    handle_evolution_rbc_run,
+    handle_evolution_get_harness_policy,
+    handle_evolution_set_harness_policy,
     handle_identity_get,
     handle_identity_put,
     handle_browser_tabs,
@@ -959,6 +969,58 @@ export async function wireDefaultSeams(sessionHost?: any): Promise<void> {
     const { register_s9_seam } = await import("./http_server_s9.js");
     const { register_s8_seam } = await import("./http_server_s8.js");
     const { set_http_s7_seams } = await import("./http_server_s7.js");
+    const { HTTP_S4_SEAMS } = await import("./http_server_s4.js");
+    const evolutionUndo = await import("../evolution_undo.js");
+    const skillLifecycle = await import("../skill_lifecycle.js");
+    const sandboxMod = await import("../sandbox.js");
+    let reflectionMod: any = null;
+    try { reflectionMod = await import("../reflection_engine.js"); } catch { /* optional */ }
+    let skillCompMod: any = null;
+    try { skillCompMod = await import("../skill_composition.js"); } catch { /* optional */ }
+    let curriculumMod: any = null;
+    try { curriculumMod = await import("../curriculum_engine.js"); } catch { /* optional */ }
+
+    // Wire S4 evolution/undo/reflection/composition seams & sandbox verifier seam
+    HTTP_S4_SEAMS.storage_get = () => storage.get_storage() as any;
+    HTTP_S4_SEAMS.getcwd = () => process.cwd();
+    HTTP_S4_SEAMS.print_sink = (msg: string) => console.log(msg);
+    HTTP_S4_SEAMS.evolution_undo_undo = (opts) =>
+      evolutionUndo.undo(String(opts.workspace_root || process.cwd()), opts.proposal_id) as any;
+    HTTP_S4_SEAMS.evolution_undo_list_undo = (ws) =>
+      evolutionUndo.list_undo(String(ws || process.cwd())) as any;
+    if (reflectionMod?.get_reflection_store) {
+      HTTP_S4_SEAMS.reflection_store_get = () => reflectionMod.get_reflection_store();
+    }
+    if (skillCompMod?.SkillComposer) {
+      HTTP_S4_SEAMS.skill_composer_ctor = (st: unknown) => new skillCompMod.SkillComposer(st);
+    }
+    if (curriculumMod?.CurriculumEngine) {
+      HTTP_S4_SEAMS.curriculum_engine_ctor = (st: unknown) => new curriculumMod.CurriculumEngine(st);
+    }
+    if (typeof skillLifecycle.bind_sandbox === "function") {
+      const nativeCapture = (sandboxMod as any)?.run_confined_capture;
+      if (typeof nativeCapture === "function") {
+        skillLifecycle.bind_sandbox(nativeCapture);
+      } else {
+        const { spawnSync } = await import("node:child_process");
+        skillLifecycle.bind_sandbox((command: string, opts?: { cwd?: string; timeout?: number }) => {
+          const timeoutMs = Math.max(1000, Number(opts?.timeout ?? 30) * 1000);
+          const proc = spawnSync(command, {
+            cwd: opts?.cwd || process.cwd(),
+            shell: true,
+            encoding: "utf8",
+            timeout: timeoutMs,
+          });
+          return {
+            returncode: proc.status ?? (proc.error ? 1 : 0),
+            stdout: String(proc.stdout || ""),
+            stderr: String(proc.stderr || (proc.error ? proc.error.message : "")),
+            timed_out: Boolean((proc.error as any)?.code === "ETIMEDOUT"),
+            confinement: sandboxMod.probe?.()?.level || "unavailable",
+          };
+        });
+      }
+    }
 
     const mrCombined = { ...modelRegistry, ...modelRegistryImpl };
 
@@ -1198,6 +1260,15 @@ export async function run_server(
   }
 
   try {
+    const { start_background_review } = await import("../evolution_review.js");
+    if (start_background_review(router)) {
+      console.log("[evolution] background review sweep started");
+    }
+  } catch (e) {
+    console.log(`[evolution] background review skipped: ${e instanceof Error ? e.message : e}`);
+  }
+
+  try {
     const { start_nightly_evolution_heartbeat } = await import("../evolution_gepa_job.js");
     if (start_nightly_evolution_heartbeat(router, config as Record<string, unknown>)) {
       console.log("[evolution] nightly GEPA heartbeat started (default dry_run=true)");
@@ -1220,12 +1291,48 @@ export async function run_server(
         if (layer && typeof layer.dream_consolidate === "function") {
           await layer.dream_consolidate();
         }
+        try {
+          const { get_storage } = await import("../storage.js");
+          const st = get_storage();
+          const [pbMod, expMod] = await Promise.all([
+            import("../evo_playbook.js"),
+            import("../evo_experience_bank.js"),
+          ]);
+          pbMod.decayPlaybookBeliefs(st);
+          expMod.decayExperienceBeliefs(st);
+        } catch {
+          // fail-open
+        }
       },
       run_distill: async () => {
         const evolution = await import("../evolution.js");
         const engine = evolution.get_evolution_engine(wsRoot);
         const made = engine?.maybe_mine?.() || [];
-        return Array.isArray(made) ? made.length : 0;
+        let distilled = 0;
+        try {
+          const { get_storage } = await import("../storage.js");
+          const st = get_storage();
+          const expMod = await import("../evo_experience_bank.js");
+          const rows = typeof (st as any).list_skill_experiences === "function"
+            ? (st as any).list_skill_experiences({ limit: 12 }) || []
+            : [];
+          if (Array.isArray(rows) && rows.length) {
+            const episodes = rows.map((r: any) => ({
+              traceId: String(r.experience_id || r.run_id || ""),
+              sessionId: String(r.session_id || ""),
+              taskTitle: String(r.skill_id || "task"),
+              taskDomain: "general",
+              succeeded: String(r.outcome || "") === "success" || String(r.outcome || "") === "completed",
+              keyAction: String(r.repair_applied || r.selection_reason || `skill:${r.skill_id || ""}`),
+              failureLesson: String(r.failure_class || ""),
+            }));
+            const res = expMod.extractContrastiveStrategies(st, episodes, { workspaceRoot: wsRoot });
+            distilled = res.created.length;
+          }
+        } catch {
+          // fail-open
+        }
+        return (Array.isArray(made) ? made.length : 0) + distilled;
       },
       log: (msg, extra) => console.log(msg, extra || ""),
     });

@@ -280,6 +280,11 @@ export const ROUTE_TABLE: readonly RouteSpec[] = [
   { m: "GET", p: "/api/evolution/loops", h: "handle_evolution_get_loops", seg: "S9", src: 0, parse: "none", seams: ["evolution", "SERVER_STATE._CONFIG"] },
   { m: "PUT", p: "/api/evolution/loops", h: "handle_evolution_set_loops", seg: "S9", src: 0, parse: "json=await request.json() / except -> 400 invalid JSON", seams: ["SERVER_STATE._CONFIG", "evolution"] },
   { m: "POST", p: "/api/evolution/run-loop", h: "handle_evolution_run_loop", seg: "S9", src: 0, parse: "json=await request.json() / except -> {}", seams: ["evolution", "memory"] },
+  { m: "GET", p: "/api/evolution/overview", h: "handle_evolution_overview", seg: "S9", src: 0, parse: "none", seams: ["evolution", "storage"] },
+  { m: "POST", p: "/api/evolution/revoke-session", h: "handle_evolution_revoke_session", seg: "S9", src: 0, parse: "json=await request.json() / except -> 400", seams: ["evolution", "storage"] },
+  { m: "POST", p: "/api/evolution/rbc/run", h: "handle_evolution_rbc_run", seg: "S9", src: 0, parse: "json=await request.json() / except -> {}", seams: ["evolution", "storage"] },
+  { m: "GET", p: "/api/evolution/harness-policy", h: "handle_evolution_get_harness_policy", seg: "S9", src: 0, parse: "none", seams: ["evolution", "storage"] },
+  { m: "PUT", p: "/api/evolution/harness-policy", h: "handle_evolution_set_harness_policy", seg: "S9", src: 0, parse: "json=await request.json() / except -> 400", seams: ["evolution", "storage"] },
   { m: "GET", p: "/api/identity", h: "handle_identity_get", seg: "S9", src: 0, parse: "none", seams: ["four_identities"] },
   { m: "PUT", p: "/api/identity", h: "handle_identity_put", seg: "S9", src: 0, parse: "json=await request.json() / except -> 400", seams: ["four_identities"] },
   { m: "GET", p: "/api/sessions/{id}/learning", h: "handle_session_learning", seg: "S5", src: 3932, parse: "none", seams: ["memoryDomain", "skillLoader", "storage"] },
@@ -336,6 +341,11 @@ export type HandlerName =
   | "handle_evolution_get_loops"
   | "handle_evolution_set_loops"
   | "handle_evolution_run_loop"
+  | "handle_evolution_overview"
+  | "handle_evolution_revoke_session"
+  | "handle_evolution_rbc_run"
+  | "handle_evolution_get_harness_policy"
+  | "handle_evolution_set_harness_policy"
   | "handle_identity_get"
   | "handle_identity_put"
   | "handle_evolution_undo"

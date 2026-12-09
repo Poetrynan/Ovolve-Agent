@@ -5,18 +5,16 @@
  * 将底层的错误日志转化为以用户价值为核心的三段式习惯确认单。
  * 严格无 Emoji 设计。
  */
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Loader2,
   ShieldCheck, ShieldAlert, Globe, Wifi, FolderTree,
   UserCheck, Sparkles, ChevronDown, ChevronUp, Pencil,
-  RotateCcw, Check, Ban, FileText, Repeat, Info, MessageSquare
+  RotateCcw, Check, Ban, MessageSquare
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Badge } from '@components/ui/badge'
 import { Button } from '@components/ui/button'
-import { API_BASE, apiFetch } from '@lib/api'
 
 export interface HabitProposalData {
   id: string
@@ -35,6 +33,7 @@ export interface HabitProposalData {
   userAdvice?: string
   userReason?: string
   category?: string
+  verificationBadge?: string
 }
 
 interface HabitProposalCardProps {
@@ -52,7 +51,7 @@ export function HabitProposalCard({
   onAccept,
   onReject,
 }: HabitProposalCardProps) {
-  const { t, i18n } = useTranslation()
+  const { i18n } = useTranslation()
   const lang = i18n.language || 'zh'
   const isEn = lang.startsWith('en')
   const [editing, setEditing] = useState(false)
@@ -78,39 +77,6 @@ export function HabitProposalCard({
 
   const dirty = draft.trim() !== baseCleanText.trim()
 
-  const [explaining, setExplaining] = useState(false)
-  const [explanation, setExplanation] = useState<string[] | null>(null)
-  const [explainModel, setExplainModel] = useState<string>('')
-
-  const fetchExplanation = async () => {
-    if (explaining) return
-    setExplaining(true)
-    try {
-      const res = await apiFetch(`${API_BASE}/api/utility/explain`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'evolution',
-          targetFile: proposal.targetFile || 'AGENTS.md',
-          triggerType: proposal.kind || meta.category,
-          reason: meta.reason,
-          draft: draft.trim(),
-        }),
-      })
-      if (res.ok) {
-        const data = await res.json()
-        if (data.ok && Array.isArray(data.explanation) && data.explanation.length > 0) {
-          setExplanation(data.explanation)
-          if (data.model) setExplainModel(data.model)
-        }
-      }
-    } catch {
-      // fail-open
-    } finally {
-      setExplaining(false)
-    }
-  }
-
   // 作用范围文案
   const targetScope = proposal.targetFile === 'AGENTS.md'
     ? (isEn ? 'Global Rules (AGENTS.md)' : '全局执行规范')
@@ -119,75 +85,48 @@ export function HabitProposalCard({
       : (proposal.targetFile || (isEn ? 'Project Rules' : '项目规则'))
 
   return (
-    <div className="p-4 rounded-xl border border-border/80 bg-card/85 backdrop-blur-xs shadow-2xs hover:shadow-xs hover:border-primary/40 transition-all space-y-3">
-      {/* 顶部元信息栏 */}
+    <div className="p-4 rounded-xl border border-border/80 bg-card/90 shadow-2xs hover:border-primary/35 transition-all space-y-3">
+      {/* 顶部极简元信息与操作栏 */}
       <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
         <div className="flex items-center gap-2 flex-wrap">
-          {/* 分类徽章 */}
-          <Badge className={cn('gap-1 text-[11px] font-semibold rounded-md px-2 py-0.5 shadow-2xs border', catConfig.badgeClass)}>
+          <Badge className={cn('gap-1 text-[11px] font-medium rounded-md px-2 py-0.5 border', catConfig.badgeClass)}>
             {catConfig.icon}
             <span>{catConfig.label}</span>
           </Badge>
 
-          {/* 触发频次 */}
-          {typeof proposal.hits === 'number' && proposal.hits > 0 && (
-            <span className="flex items-center gap-1 text-muted-foreground font-mono text-[11px] bg-muted/60 px-2 py-0.5 rounded border border-border/40">
-              <Repeat className="w-3 h-3 text-primary/70" />
-              <span>近期遇到 {proposal.hits} 次</span>
+          {proposal.verificationBadge && (
+            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+              <ShieldCheck className="w-3 h-3" />
+              <span>{proposal.verificationBadge}</span>
             </span>
           )}
 
-          {/* 作用范围 */}
-          <span className="flex items-center gap-1 text-[11px] text-muted-foreground/90 bg-muted/40 px-2 py-0.5 rounded border border-border/30">
-            <FileText className="w-3 h-3 text-primary/70" />
-            <span>作用于：{targetScope}</span>
-          </span>
+          {typeof proposal.hits === 'number' && proposal.hits > 1 && (
+            <span className="text-[11px] text-muted-foreground">
+              {isEn ? `Seen ${proposal.hits} times` : `近期遇到 ${proposal.hits} 次`}
+            </span>
+          )}
         </div>
 
-        {/* 顶部快捷操作 */}
         <div className="flex items-center gap-1.5 ml-auto">
           <button
             type="button"
-            onClick={fetchExplanation}
-            disabled={explaining || busy}
-            title="分析此条自进化提议的核心意图与行为影响"
-            className={cn(
-              "inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded transition-colors font-medium cursor-pointer border",
-              explanation
-                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted border-border/40"
-            )}
-          >
-            {explaining ? (
-              <>
-                <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
-                <span>分析中...</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-3 h-3 text-amber-500" />
-                <span>{explanation ? '重新解读' : '解读进化'}</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
             onClick={() => setEditing((v) => !v)}
-            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground px-2 py-1 rounded hover:bg-muted transition-colors font-medium cursor-pointer"
+            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground px-2 py-1 rounded hover:bg-muted transition-colors cursor-pointer"
           >
             <Pencil className="w-3 h-3" />
-            <span>{editing ? '完成预览' : '微调建议'}</span>
+            <span>{editing ? (isEn ? 'Done' : '完成') : (isEn ? 'Edit' : '改一句')}</span>
           </button>
           <Button
             variant="ghost"
             size="sm"
             onClick={onReject}
             disabled={busy}
-            title={cooldownDays == null ? undefined : `拒绝后 ${cooldownDays} 天内不再就此建议提醒`}
+            title={cooldownDays == null ? undefined : `忽略后 ${cooldownDays} 天内不再就此提醒`}
             className="rounded-lg h-7 px-2.5 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 gap-1"
           >
             <Ban className="w-3.5 h-3.5" />
-            <span>暂不采纳</span>
+            <span>{isEn ? 'Ignore' : '忽略'}</span>
           </Button>
           <Button
             size="sm"
@@ -197,46 +136,13 @@ export function HabitProposalCard({
               onAccept(bullet)
             }}
             disabled={busy || !draft.trim()}
-            className="rounded-lg h-7 px-3 text-xs font-semibold bg-foreground text-background hover:bg-foreground/90 shadow-2xs gap-1.5 select-none"
+            className="rounded-lg h-7 px-3 text-xs font-semibold bg-foreground text-background hover:bg-foreground/90 shadow-2xs gap-1 select-none"
           >
             <Check className="w-3.5 h-3.5" />
-            <span>{dirty ? '采纳修改版' : '采纳并记住'}</span>
+            <span>{dirty ? (isEn ? 'Save Edit' : '记住修改版') : (isEn ? 'Remember' : '记住')}</span>
           </Button>
         </div>
       </div>
-
-      {(explanation || explaining) && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 dark:bg-amber-500/10 p-3 text-xs animate-fade-in shadow-2xs">
-          {explaining && !explanation ? (
-            <div className="flex items-center gap-2 text-muted-foreground py-1">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
-              <span className="text-[11px]">正在审计自进化提议的意图与影响边界...</span>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  <span>自进化意图与影响解读</span>
-                </span>
-                {explainModel && (
-                  <span className="font-mono text-[10px] text-muted-foreground/75">
-                    {explainModel}
-                  </span>
-                )}
-              </div>
-              <ul className="space-y-1 text-ink-1 text-xs leading-relaxed">
-                {explanation?.map((item, i) => (
-                  <li key={i} className="flex items-start gap-1.5">
-                    <span className="text-amber-500 shrink-0 mt-0.5">•</span>
-                    <span className="min-w-0">{item.replace(/^[•\-*]\s*/, '')}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* 冲突替换旧规则提示 */}
       {proposal.supersedes && (

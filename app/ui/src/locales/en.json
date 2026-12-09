@@ -813,6 +813,8 @@
     "personalizationPathPending": "Loading workspace profile…",
     "personalizationDirty": "Unsaved changes",
     "personalizationClean": "In sync with disk",
+    "evolutionAdvancedTitle": "Background Auto-Organization (Advanced)",
+    "evolutionAdvancedDesc": "Configure background consolidation, pre-completion review, and trend tracking. Everyday users can keep defaults.",
     "appearanceTitle": "Appearance & theme",
     "appearanceDesc": "Customize the visual theme and interaction style",
     "themeTitle": "Theme mode",

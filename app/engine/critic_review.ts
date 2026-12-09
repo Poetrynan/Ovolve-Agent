@@ -45,6 +45,8 @@ export interface CriticConfig {
   mode: CriticMode;
   timeout_ms: number;
   max_output_tokens: number;
+  /** Optional storage handle for loading active RVD Critic calibration (arXiv:2612.12902). */
+  storage?: unknown;
 }
 
 export const CRITIC_SYSTEM_PROMPT = [
@@ -186,11 +188,25 @@ export async function run_critic_review(
     const client = typeof llm.bind_scene === "function" ? llm.bind_scene("critic_review") || llm : llm;
     if (!client || typeof client.chat !== "function") return null;
     const t0 = Date.now();
+    let systemPrompt = CRITIC_SYSTEM_PROMPT;
+    let calibratedFloor: number | null = null;
+    try {
+      if (cfg.storage) {
+        const calMod = await import("./evo_critic_calibrator.js");
+        const activeCal = calMod.getActiveCriticCalibration(cfg.storage);
+        if (activeCal?.active) {
+          systemPrompt = calMod.applyCalibrationToCriticPrompt(CRITIC_SYSTEM_PROMPT, activeCal);
+          calibratedFloor = activeCal.confidenceFloor;
+        }
+      }
+    } catch {
+      // fail-open
+    }
     const pending = client.chat(
       [{ role: "user", content: build_critic_prompt(input) }],
       cfg.max_output_tokens,
       0,
-      CRITIC_SYSTEM_PROMPT,
+      systemPrompt,
     );
     const r = await Promise.race([
       Promise.resolve(pending),
@@ -200,8 +216,22 @@ export async function run_critic_review(
     if (!text) return null;
     const parsed = parse_critic_json(text);
     if (!parsed) return null;
+    let finalVerdict = parsed.verdict;
+    const finalIssues = [...parsed.issues];
+    if (
+      calibratedFloor !== null &&
+      finalVerdict === "SHIP" &&
+      parsed.confidence < calibratedFloor
+    ) {
+      finalVerdict = "REVISE";
+      finalIssues.push(
+        `Calibrated confidence (${parsed.confidence.toFixed(2)}) below verified floor (${calibratedFloor.toFixed(2)}); attach stronger verification evidence.`,
+      );
+    }
     return {
       ...parsed,
+      verdict: finalVerdict,
+      issues: finalIssues,
       model_id: String((r as { value?: { model?: string } })?.value?.model || client.model_id || ""),
       elapsed_ms: Date.now() - t0,
       raw: text.slice(0, 4000),

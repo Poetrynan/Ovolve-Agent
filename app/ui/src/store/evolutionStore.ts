@@ -164,6 +164,39 @@ export interface RunLoopOutcome {
   error?: string
 }
 
+export interface HumanHabitSummary {
+  id: string
+  content: string
+  whenText: string
+  sectionLabel: string
+  healthTone: 'effective' | 'observing' | 'review_needed' | 'paused'
+  healthLabel: string
+  sourceSessionId: string
+  updatedAt: number
+}
+
+export interface HumanRepairSummary {
+  id: string
+  title: string
+  description: string
+  kindLabel: string
+  healthTone: 'effective' | 'observing' | 'review_needed' | 'paused'
+  healthLabel: string
+  updatedAt: number
+}
+
+export interface EvoOverviewData {
+  summary: {
+    rememberedHabits: number
+    verifiedRepairs: number
+    autoFilteredCount: number
+    activePlaybookMode: 'normal' | 'minimal'
+    criticCalibrated: boolean
+  }
+  habits: HumanHabitSummary[]
+  repairs: HumanRepairSummary[]
+}
+
 export interface EvolutionLoops {
   dream: LoopBlock
   distill: LoopBlock
@@ -231,8 +264,12 @@ interface EvolutionState {
   mciLoaded: boolean
   /** 单条口径失败时的错误。一条挂掉不影响另一条照常显示。 */
   mciErrors: Partial<Record<'goal' | 'probe', string>>
+  overview: EvoOverviewData | null
 
   fetchMciHistory: () => Promise<void>
+  fetchOverview: () => Promise<void>
+  revokeSourceSession: (sourceKey: string) => Promise<{ ok: boolean; revokedTotal: number; error?: string }>
+  decideGroup: (ids: string[], accept: boolean, draft?: string) => Promise<void>
 
   fetchObservations: () => Promise<void>
 
@@ -277,6 +314,10 @@ function toProposal(p: any): Proposal {
     effect: p?.effect ? String(p.effect) : undefined,
     effectReviewedAt: Number(p?.effectReviewedAt ?? 0) || undefined,
     effectBaseline: Number(p?.effectBaseline ?? 0) || undefined,
+    userTitle: p?.userTitle ? String(p.userTitle) : undefined,
+    userAdvice: p?.userAdvice ? String(p.userAdvice) : undefined,
+    userReason: p?.userReason ? String(p.userReason) : undefined,
+    category: p?.category ? String(p.category) : undefined,
   }
 }
 
@@ -347,6 +388,7 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
   mciLoading: false,
   mciLoaded: false,
   mciErrors: {},
+  overview: null,
 
   /**
    * 拉 MCI 双曲线。
@@ -659,6 +701,66 @@ export const useEvolutionStore = create<EvolutionState>((set, get) => ({
       // The trail is refetched unconditionally: it also carries `counts`, and
       // the accepted/rejected tiles are wrong until those are re-read.
       await get().fetchHistory(get().historyLimit)
+      void get().fetchOverview()
+    }
+  },
+
+  /** Decide a deduplicated group of proposal IDs together so rejected duplicates don't resurface. */
+  decideGroup: async (ids: string[], accept: boolean, draft?: string) => {
+    const unique = Array.from(new Set(ids.filter(Boolean)))
+    if (unique.length === 0) return
+    // Accept the representative with edited draft, and silently reject any duplicate siblings
+    // so the rule is written to disk once rather than duplicated N times.
+    await get().decide(unique[0], accept, draft)
+    for (const dupId of unique.slice(1)) {
+      try {
+        await sendJson<DecideResult>(
+          `${API_BASE}/api/evolution/proposals/${encodeURIComponent(dupId)}/reject`,
+          'POST',
+        )
+      } catch {
+        // fail-open on sibling cleanup
+      }
+    }
+    if (unique.length > 1) {
+      await get().fetchPending()
+      await get().fetchHistory(get().historyLimit)
+    }
+  },
+
+  fetchOverview: async () => {
+    try {
+      const d = await fetchJson<{ ok?: boolean } & Partial<EvoOverviewData>>(
+        `${API_BASE}/api/evolution/overview`,
+      )
+      if (d && d.summary) {
+        set({
+          overview: {
+            summary: d.summary,
+            habits: Array.isArray(d.habits) ? d.habits : [],
+            repairs: Array.isArray(d.repairs) ? d.repairs : [],
+          },
+        })
+      }
+    } catch {
+      // fail-open: older backend or offline
+    }
+  },
+
+  revokeSourceSession: async (sourceKey: string) => {
+    try {
+      const res = await sendJson<{ ok?: boolean; report?: { counts?: { total?: number } }; error?: string }>(
+        `${API_BASE}/api/evolution/revoke-session`,
+        'POST',
+        { sourceKey, reason: 'forgotten_by_user' },
+      )
+      if (res?.ok) {
+        await get().fetchOverview()
+        return { ok: true, revokedTotal: Number(res.report?.counts?.total ?? 0) }
+      }
+      return { ok: false, revokedTotal: 0, error: res?.error || '忘记失败' }
+    } catch (e: any) {
+      return { ok: false, revokedTotal: 0, error: msg(e) }
     }
   },
 
