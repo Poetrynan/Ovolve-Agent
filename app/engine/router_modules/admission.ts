@@ -2663,11 +2663,42 @@ export class RouterAdmissionMixin {
 
     try {
       const isGoalTurn = Boolean(String(context["goal_id"] || "").trim());
-      if (!this.is_subagent && !isGoalTurn) {
+      if (!this.is_subagent) {
         const mul = await import("../memory_utility_loop.js");
-        const userText = String(context["user_message"] || "");
-        mul.apply_evidence_or_correction(this.storage, this.session_id, userText);
+        if (!isGoalTurn) {
+          const userText = String(context["user_message"] || "");
+          mul.apply_evidence_or_correction(this.storage, this.session_id, userText);
+        }
         mul.attribute_turn_outcome(this.storage, this.session_id, _turn_outcome);
+        // Evo-X Phase 1: Update BEAM Bayesian beliefs on injected Playbook bullets & Experiences
+        if (_turn_outcome === "completed" || _turn_outcome === "failed") {
+          const evoOutcome = _turn_outcome === "completed" ? "helpful" : "harmful";
+          const taskDomain = String(dictGet(context, "task_domain") || "general");
+          const bulletIds = dictGet(context, "_evo_injected_bullet_ids");
+          if (Array.isArray(bulletIds) && bulletIds.length) {
+            const pbMod = await import("../evo_playbook.js");
+            pbMod.applyAndPersistPlaybookDeltas(
+              this.storage,
+              bulletIds.map((bulletId: string) => ({
+                op: evoOutcome === "helpful" ? "INCREMENT_HELPFUL" : "INCREMENT_HARMFUL",
+                bulletId: String(bulletId),
+                taskDomain,
+                weight: 0.75,
+              })),
+              { workspaceRoot: this.workspace },
+            );
+          }
+          const expIds = dictGet(context, "_evo_injected_experience_ids");
+          if (Array.isArray(expIds) && expIds.length) {
+            const expMod = await import("../evo_experience_bank.js");
+            for (const eid of expIds) {
+              expMod.recordExperienceOutcome(this.storage, String(eid), evoOutcome, {
+                taskDomain,
+                weight: 0.75,
+              });
+            }
+          }
+        }
       }
     } catch {
       // fail-open

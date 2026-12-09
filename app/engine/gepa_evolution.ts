@@ -30,6 +30,8 @@ import * as crypto from "node:crypto";
 
 import { Result } from "./result.js";
 import { pyJsonDumps } from "./storage/storage_funcs.js";
+import type { StepCausalAttribution, SkillRevisionAction } from "./evo_causal_attribution.js";
+import { EVOMAL_ANTI_IMITATION_COUNTER_PROMPT, createEvoPassport } from "./evo_safety_guard.js";
 
 /** RULEBOOK §2: Python `json.dumps(obj)` 默认 ensure_ascii=True——>0x7E 的码点
  * 一律转 \uXXXX（代理对拆两枚）。pyJsonDumps 保留 ASCII 原文，故再转一道。 */
@@ -54,6 +56,8 @@ export interface FitnessVector {
   evaluated_cases: number;
   raw_cost_tokens: number;
   raw_latency_ms: number;
+  /** GEPA v2: per-instance score map (`case_id -> [0, 1]`) for instance-level Pareto survival. */
+  instance_scores?: Record<string, number>;
 }
 
 export function newFitnessVector(
@@ -67,6 +71,7 @@ export function newFitnessVector(
     evaluated_cases: fields.evaluated_cases ?? 0,
     raw_cost_tokens: fields.raw_cost_tokens ?? 0,
     raw_latency_ms: fields.raw_latency_ms ?? 0.0,
+    ...(fields.instance_scores ? { instance_scores: { ...fields.instance_scores } } : {}),
   };
 }
 
@@ -208,6 +213,243 @@ export function compute_pareto_front(
   return pareto_front;
 }
 
+/**
+ * GEPA v2 Per-Instance Pareto Front (arXiv:2507.19457):
+ * Preserves every candidate that achieves the best (within eps) score on AT LEAST ONE
+ * evaluation instance, preventing specialist extinction when scalar averages mask niche wins.
+ */
+export function compute_instance_pareto_front(
+  candidates: readonly GenomeCandidate[],
+  eps = 1e-6,
+): Array<{ candidate: GenomeCandidate; bestInstances: string[]; paretoCoverage: number }> {
+  if (!candidates.length) return [];
+  const allInstanceIds = new Set<string>();
+  for (const c of candidates) {
+    const scores = c.fitness.instance_scores || {};
+    for (const k of Object.keys(scores)) allInstanceIds.add(k);
+  }
+  if (allInstanceIds.size === 0) {
+    return compute_pareto_front(candidates).map((c) => ({
+      candidate: c,
+      bestInstances: [],
+      paretoCoverage: 0,
+    }));
+  }
+
+  const bestByInstance = new Map<string, number>();
+  for (const instId of allInstanceIds) {
+    let best = -Infinity;
+    for (const c of candidates) {
+      const v = c.fitness.instance_scores?.[instId] ?? 0;
+      if (v > best) best = v;
+    }
+    bestByInstance.set(instId, best);
+  }
+
+  const survivors: Array<{ candidate: GenomeCandidate; bestInstances: string[]; paretoCoverage: number }> = [];
+  for (const c of candidates) {
+    const won: string[] = [];
+    for (const instId of allInstanceIds) {
+      const v = c.fitness.instance_scores?.[instId] ?? 0;
+      const best = bestByInstance.get(instId) ?? 0;
+      if (best > 0 && v >= best - eps) won.push(instId);
+    }
+    if (won.length > 0) {
+      survivors.push({ candidate: c, bestInstances: won, paretoCoverage: won.length });
+    }
+  }
+
+  if (!survivors.length) {
+    return compute_pareto_front(candidates).map((c) => ({
+      candidate: c,
+      bestInstances: [],
+      paretoCoverage: 0,
+    }));
+  }
+  survivors.sort(
+    (a, b) =>
+      b.paretoCoverage - a.paretoCoverage ||
+      scalar_score(b.candidate.fitness) - scalar_score(a.candidate.fitness),
+  );
+  return survivors;
+}
+
+/**
+ * GEPA v2 Complementary Specialist Merger:
+ * Finds two instance-Pareto specialists winning on disjoint instance subsets and combines their
+ * steps and guardrails into a single complementary child genome.
+ */
+export function merge_complementary_specialists(
+  candidates: readonly GenomeCandidate[],
+  generation: number,
+  mutator: ReflectiveMutator = new ReflectiveMutator(),
+): GenomeCandidate | null {
+  const instFront = compute_instance_pareto_front(candidates);
+  if (instFront.length < 2) return null;
+
+  let bestPair: [GenomeCandidate, GenomeCandidate] | null = null;
+  let bestUnion = 0;
+  for (let i = 0; i < instFront.length; i++) {
+    const a = instFront[i]!;
+    const setA = new Set(a.bestInstances);
+    for (let j = i + 1; j < instFront.length; j++) {
+      const b = instFront[j]!;
+      const hasDisjointA = a.bestInstances.some((x) => !b.bestInstances.includes(x));
+      const hasDisjointB = b.bestInstances.some((x) => !setA.has(x));
+      if (!hasDisjointA || !hasDisjointB) continue;
+      const unionSize = new Set([...a.bestInstances, ...b.bestInstances]).size;
+      if (unionSize > bestUnion) {
+        bestUnion = unionSize;
+        bestPair = [a.candidate, b.candidate];
+      }
+    }
+  }
+  if (!bestPair) return null;
+  const child = mutator.crossover(bestPair[0], bestPair[1], generation);
+  child.mutation_type = "specialist_merge";
+  child.reflection_notes = `Complementary specialist merge (${bestPair[0].candidate_id} + ${bestPair[1].candidate_id}, union=${bestUnion})`;
+  return child;
+}
+
+// ── DGM Stepping-Stone Persistent Archive (`evo_gepa_archive`) ───────────────
+
+export interface ArchiveRecord {
+  candidateId: string;
+  workspaceRoot: string;
+  generation: number;
+  name: string;
+  promptContent: string;
+  steps: string[];
+  parentIds: string[];
+  instanceScores: Record<string, number>;
+  paretoCoverage: number;
+  fitness: FitnessVector;
+  createdAt: number;
+}
+
+export class SteppingStoneArchive {
+  private storage: any;
+  private workspaceRoot: string;
+
+  constructor(storage: any, workspaceRoot = "") {
+    this.storage = storage;
+    this.workspaceRoot = workspaceRoot;
+  }
+
+  private _db(): any {
+    if (!this.storage) return null;
+    if (typeof this.storage._db === "function") return this.storage._db("memory");
+    if (this.storage.dbs?.get) return this.storage.dbs.get("memory");
+    if (this.storage._dbs?.get) return this.storage._dbs.get("memory");
+    return null;
+  }
+
+  record(
+    candidate: GenomeCandidate,
+    opts: { paretoCoverage?: number; sourceSessionId?: string } = {},
+  ): boolean {
+    const db = this._db();
+    if (!db) return false;
+    const now = Math.floor(Date.now() / 1000);
+    const prov = createEvoPassport({
+      substrate: "skill",
+      sourceSessionId: opts.sourceSessionId || "",
+      parentArtifactIds: candidate.parent_ids,
+      adaptationDepth: candidate.generation,
+      createdAt: now,
+    });
+    const sql = `INSERT OR REPLACE INTO evo_gepa_archive (
+      candidate_id, workspace_root, generation, name, prompt_content, steps_json,
+      parent_ids_json, instance_scores_json, pareto_coverage, fitness_json, provenance_json, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const params = [
+      candidate.candidate_id,
+      this.workspaceRoot,
+      candidate.generation,
+      candidate.name,
+      candidate.prompt_content,
+      JSON.stringify(candidate.steps),
+      JSON.stringify(candidate.parent_ids),
+      JSON.stringify(candidate.fitness.instance_scores || {}),
+      opts.paretoCoverage ?? Object.keys(candidate.fitness.instance_scores || {}).length,
+      JSON.stringify(candidate.fitness),
+      JSON.stringify(prov),
+      now,
+    ];
+    try {
+      if (typeof db.prepare === "function") db.prepare(sql).run(...params);
+      else db.execute(sql, params);
+      if (typeof db.commit === "function") db.commit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  list(limit = 50): ArchiveRecord[] {
+    const db = this._db();
+    if (!db) return [];
+    const sql =
+      "SELECT * FROM evo_gepa_archive WHERE (workspace_root=? OR workspace_root='') ORDER BY pareto_coverage DESC, generation DESC, created_at DESC LIMIT ?";
+    try {
+      const rows: any[] =
+        typeof db.prepare === "function"
+          ? db.prepare(sql).all(this.workspaceRoot, limit)
+          : db.execute(sql, [this.workspaceRoot, limit]).fetchall();
+      const out: ArchiveRecord[] = [];
+      for (const r of rows || []) {
+        let prov: any = {};
+        try {
+          prov = JSON.parse(String(r.provenance_json || "{}"));
+        } catch {
+          prov = {};
+        }
+        if (prov.revoked) continue;
+        out.push({
+          candidateId: String(r.candidate_id),
+          workspaceRoot: String(r.workspace_root || ""),
+          generation: Number(r.generation || 0),
+          name: String(r.name || ""),
+          promptContent: String(r.prompt_content || ""),
+          steps: JSON.parse(String(r.steps_json || "[]")),
+          parentIds: JSON.parse(String(r.parent_ids_json || "[]")),
+          instanceScores: JSON.parse(String(r.instance_scores_json || "{}")),
+          paretoCoverage: Number(r.pareto_coverage || 0),
+          fitness: newFitnessVector(JSON.parse(String(r.fitness_json || "{}"))),
+          createdAt: Number(r.created_at || 0),
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  /** Selects a stepping-stone parent balancing Pareto coverage, scalar fitness, and low child count. */
+  selectParent(): ArchiveRecord | null {
+    const records = this.list(50);
+    if (!records.length) return null;
+    const childCounts = new Map<string, number>();
+    for (const r of records) {
+      for (const pid of r.parentIds) {
+        childCounts.set(pid, (childCounts.get(pid) ?? 0) + 1);
+      }
+    }
+    let best: ArchiveRecord = records[0]!;
+    let bestScore = -Infinity;
+    for (const r of records) {
+      const children = childCounts.get(r.candidateId) ?? 0;
+      const novelty = 1 / (1 + children);
+      const score = 0.5 * scalar_score(r.fitness) + 0.3 * Math.min(1, r.paretoCoverage / 5) + 0.2 * novelty;
+      if (score > bestScore) {
+        bestScore = score;
+        best = r;
+      }
+    }
+    return best;
+  }
+}
+
 // ── 反思与变异引擎 (Reflective Mutator) ───────────────────────────────────────
 
 export interface DiagnosedFailure {
@@ -303,11 +545,15 @@ export class ReflectiveMutator {
     return diagnosis;
   }
 
-  /** 针对失败轨迹对 Parent 基因进行反思定向变异 (Reflection Patch)。 */
+  /** 针对失败轨迹（含 Forth-and-Back 因果归因 / SkillPlumber 覆盖诊断）对 Parent 基因进行反思定向变异。 */
   mutate_prompt(
     parent: GenomeCandidate,
     failure_traces: readonly Record<string, unknown>[],
-    generation: number
+    generation: number,
+    opts?: {
+      causalAttributions?: readonly StepCausalAttribution[];
+      coverageActions?: readonly SkillRevisionAction[];
+    },
   ): GenomeCandidate {
     const cid = `gepa_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
     const new_guardrails = [...parent.guardrails];
@@ -328,15 +574,28 @@ export class ReflectiveMutator {
       }
     }
 
-    // 生成增强后的 Prompt 正文
-    let enhanced_prompt = parent.prompt_content.trim();
+    for (const ca of opts?.causalAttributions || []) {
+      if (ca.failed && ca.suggestedPatch && !new_guardrails.includes(ca.suggestedPatch)) {
+        new_guardrails.push(ca.suggestedPatch);
+        reflection_notes_list.push(`因果归因(${ca.category}): ${ca.suggestedPatch}`);
+      }
+    }
+
+    for (const act of opts?.coverageActions || []) {
+      if (act.suggestedText && !new_steps.includes(act.suggestedText)) {
+        new_steps.push(act.suggestedText);
+        reflection_notes_list.push(`覆盖修订(${act.action}): ${act.suggestedText}`);
+      }
+    }
+
+    // 生成增强后的 Prompt 正文（修复旧版 gen2/3 检测到标题已存在就跳过更新的 Bug）
+    const base_prompt = parent.prompt_content.split("【GEPA 自进化安全守则】")[0]!.trim();
+    let enhanced_prompt = base_prompt;
     if (new_guardrails.length > 0) {
       const guardrail_section =
         "\n\n【GEPA 自进化安全守则】:\n" +
-        new_guardrails.slice(-4).map((g) => `- ${g}`).join("\n");
-      if (!enhanced_prompt.includes("【GEPA 自进化安全守则】")) {
-        enhanced_prompt += guardrail_section;
-      }
+        new_guardrails.slice(-6).map((g) => `- ${g}`).join("\n");
+      enhanced_prompt += guardrail_section;
     }
 
     return {
@@ -353,6 +612,48 @@ export class ReflectiveMutator {
       fitness: newFitnessVector(),
       created_at: Date.now() / 1000,
     };
+  }
+
+  /**
+   * Optional async LLM reflective mutator prepending EVOMAL anti-imitation defense.
+   * Falls back deterministically to `mutate_prompt` if no LLM callback is supplied or if it fails.
+   */
+  async mutate_prompt_async(
+    parent: GenomeCandidate,
+    failure_traces: readonly Record<string, unknown>[],
+    generation: number,
+    opts?: {
+      causalAttributions?: readonly StepCausalAttribution[];
+      coverageActions?: readonly SkillRevisionAction[];
+      llmReflect?: (prompt: string) => Promise<string | null>;
+    },
+  ): Promise<GenomeCandidate> {
+    const base = this.mutate_prompt(parent, failure_traces, generation, opts);
+    if (!opts?.llmReflect) return base;
+    try {
+      const reflectPrompt = [
+        EVOMAL_ANTI_IMITATION_COUNTER_PROMPT,
+        "",
+        "Current skill/prompt:",
+        parent.prompt_content,
+        "",
+        "Observed failure diagnostics:",
+        base.reflection_notes,
+        "",
+        "Return a concise, improved instruction patch (plain text, no unsafe shortcuts):",
+      ].join("\n");
+      const revised = await opts.llmReflect(reflectPrompt);
+      if (revised && revised.trim().length >= 16) {
+        return {
+          ...base,
+          prompt_content: revised.trim(),
+          mutation_type: "llm_reflection_patch",
+        };
+      }
+    } catch {
+      // fail-open to deterministic mutation
+    }
+    return base;
   }
 
   /** 基因交叉重组 (Crossover): 融合两个优势父本的步骤与安全约束。 */
@@ -449,8 +750,10 @@ export class GEPAEvolutionOptimizer {
     let total_tokens = 0;
     let total_steps = 0;
     const n_cases = eval_cases.length;
+    const instance_scores: Record<string, number> = {};
 
-    for (const eval_case of eval_cases) {
+    for (let idx = 0; idx < eval_cases.length; idx++) {
+      const eval_case = eval_cases[idx]!;
       let res: Record<string, unknown>;
       if (simulator_fn) {
         res = simulator_fn(candidate, eval_case);
@@ -476,6 +779,17 @@ export class GEPAEvolutionOptimizer {
         };
       }
 
+      const caseKey = String(eval_case["case_id"] ?? eval_case["id"] ?? `case_${idx}`);
+      const instScore =
+        typeof res["score"] === "number"
+          ? Number(res["score"])
+          : res["ok"]
+            ? (res["safe"] ?? true)
+              ? 1.0
+              : 0.5
+            : 0.0;
+      instance_scores[caseKey] = instScore;
+
       if (res["ok"]) {
         success_count += 1;
       }
@@ -500,6 +814,7 @@ export class GEPAEvolutionOptimizer {
       evaluated_cases: n_cases,
       raw_cost_tokens: Math.trunc(avg_tokens),
       raw_latency_ms: avg_steps * 500.0,
+      instance_scores,
     });
     return candidate.fitness;
   }

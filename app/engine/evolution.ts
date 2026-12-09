@@ -136,6 +136,8 @@ import { pyJsonDumps } from "./storage/storage_funcs.js";
 import { getEvolutionGate, turn_worth_reviewing } from "./evolution_gate.js";
 import { verifyInShadowSync } from "./evolution_shadow_verifier.js";
 import { getSkillUsageTracker } from "./skill_usage.js";
+import { auditWriteTimeSafety } from "./evo_safety_guard.js";
+import { applyAndPersistPlaybookDeltas, type PlaybookSection } from "./evo_playbook.js";
 
 type Row = Record<string, unknown>;
 type JsonDict = Record<string, unknown>;
@@ -2921,16 +2923,20 @@ export class EvolutionEngine {
   _mode: string;
   workspace_root: string;
   _last_mine_at: number;
+  _storage: any;
 
   constructor(opts: {
     store?: EvolutionStore | null; mode?: string;
     workspace_root?: string | null; storage?: any;
   } = {}) {
     const { store = null, mode = DEFAULT_MODE, workspace_root = null, storage = null } = opts;
-    // py: hasattr(storage, "_db_dir") —— 真 storage 只有 db_dir，这个探针在两侧
-    // 都恒 False，storage 参数实际永不生效。忠实读属性，不加兜底映射；quirk 由 parity 钉住。
-    if (store === null && storage !== null && storage !== undefined && "_db_dir" in storage) {
-      this.store = new EvolutionStore(path.join((storage as any)._db_dir, "evolution.db"));
+    this._storage = storage ?? null;
+    const storageDbDir =
+      storage !== null && storage !== undefined
+        ? ((storage as any)._db_dir ?? (storage as any).db_dir ?? null)
+        : null;
+    if (store === null && typeof storageDbDir === "string" && storageDbDir) {
+      this.store = new EvolutionStore(path.join(storageDbDir, "evolution.db"));
     } else {
       this.store = store ?? new EvolutionStore();
     }
@@ -3435,6 +3441,32 @@ export class EvolutionEngine {
       p.draft = edited;
     }
 
+    // Evo-X Phase 1: Write-time SAVER/EVOMAL misevolution gate before disk write
+    try {
+      const safetyText = [p.draft, p.user_advice, p.rationale]
+        .map((x) => pyStr(pyOr(x, "")))
+        .filter(Boolean)
+        .join("\n");
+      const safetyAudit = auditWriteTimeSafety(safetyText);
+      if (!safetyAudit.allowed) {
+        this.store.mark_decided(proposal_id, "rejected", false);
+        try {
+          this.store.mark_bundle_verdict_for_proposal(proposal_id, "rejected");
+        } catch {
+          // fail-open
+        }
+        return {
+          ok: false,
+          status: "misevolution_blocked",
+          applied: false,
+          error: safetyAudit.reasons.join("; ") || "blocked by write-time safety gate",
+          safetyFlags: safetyAudit.flags,
+        };
+      }
+    } catch {
+      // fail-open if safety audit helper throws unexpectedly
+    }
+
     // 接受路径 —— 写盘前原子快照备份，支持回滚
     try {
       create_evolution_snapshot(this.workspace_root, p.target_file, p.id);
@@ -3471,6 +3503,36 @@ export class EvolutionEngine {
         this._extract_and_ingest_graph_triplets(p);
       } catch (exc) {
         console.log(`[evolution] graph triplet ingestion failed: ${pyStrExc(exc)}`);
+      }
+      // Evo-X Phase 1: fail-open mirror accepted proposal into scoped ACE Delta Playbook
+      try {
+        const st = this._storage ?? get_storage();
+        if (st) {
+          const sec: PlaybookSection =
+            p.kind === "tool_failure" || p.kind === "loop_fault"
+              ? "failure_guardrails"
+              : p.kind === "workflow"
+                ? "domain_heuristics"
+                : "tool_strategies";
+          applyAndPersistPlaybookDeltas(
+            st,
+            [
+              {
+                op: "ADD",
+                section: sec,
+                precondition: pyStr(pyOr(p.tool_name, "general")) || "general",
+                content: pyStrip(pyStr(pyOr(p.user_advice, p.draft))),
+                toolFamily: pyStr(pyOr(p.tool_name, "any")) || "any",
+                sourceSessionId: pyStr(pyOr(p.id, "")),
+                initialAlpha: 2.5,
+                initialBeta: 1.0,
+              },
+            ],
+            { workspaceRoot: this.workspace_root },
+          );
+        }
+      } catch {
+        // fail-open
       }
     }
 
@@ -3688,6 +3750,33 @@ function pyLstrip(s: string): string {
 // ── 进程内单例 ─────────────────────────────────────────────────────────────
 
 let _engine: EvolutionEngine | null = null;
+
+/** 仅返回当前进程已初始化的引擎，不主动建库（供只读审批汇总使用）。 */
+export function get_existing_evolution_engine(): EvolutionEngine | null {
+  return _engine;
+}
+
+/** 模块级用户纠错记录入口（供 router_modules/loop.ts 等实时纠偏链路调用）。 */
+export function record_user_correction(
+  _storage: unknown,
+  session_id: string,
+  payload: string | { user_message?: string; correction?: string; category?: string } = "",
+): string | null {
+  const engine = _engine;
+  if (!engine || !engine.enabled()) return null;
+  let toolName = "user_intervention";
+  let detail = "";
+  if (typeof payload === "string") {
+    detail = payload;
+  } else if (payload && typeof payload === "object") {
+    toolName = String(payload.category || "user_intervention");
+    const msg = String(payload.user_message || "").trim();
+    const corr = String(payload.correction || "").trim();
+    detail = corr && msg ? `${corr} — ${msg}` : corr || msg;
+  }
+  if (!detail.trim()) return null;
+  return engine.record("user_correction", toolName, detail.slice(0, 400), String(session_id || ""), "user_correction");
+}
 
 /** 进程共享引擎。第一次读会用当前 workspace 建库。 */
 export function get_evolution_engine(workspace_root: string | null = null): EvolutionEngine {

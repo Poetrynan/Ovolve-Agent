@@ -10,7 +10,7 @@
  */
 
 import * as crypto from "crypto";
-import { normalizeError } from "./evolution.js";
+import { normalize_error as normalizeError } from "./evolution.js";
 
 export const MIN_SUPPORT_FOR_ACTIVE = 2;
 export const DEGRADE_FAILURE_RATE = 0.5;
@@ -285,20 +285,18 @@ export function mineFromExperiences(
 export const mine_from_experiences = mineFromExperiences;
 
 function _dbsOrThrow(storage: any): any {
-  // 1:1 镜像 workflow_miner.py:98-100 `_dbs`：取 memory 库连接，
-  // 取不到就抛——调用方负责 fail-open。
-  const dbs = storage && storage._dbs;
+  if (typeof storage?._db === "function") {
+    return storage._db("memory");
+  }
+  const dbs = storage && (storage._dbs || storage.dbs);
   const m = dbs && typeof dbs.get === "function" ? dbs.get("memory") : dbs ? dbs["memory"] : undefined;
   if (!m) throw new Error("memory db unavailable");
   return m;
 }
 
 function upsertPattern(storage: any, pattern: Record<string, any>): void {
-  // 1:1 镜像 workflow_miner.py:302-338 `_upsert_pattern`。
-  // ``created_at`` 不在 UPDATE 里——第一次看见这条流程的时间是不可变的身份。
-  // ``archived`` 例外处理：归档是人的决定，重新挖掘不得把它复活（只作废不删除）。
   const m = _dbsOrThrow(storage);
-  m.prepare(
+  const sql =
     "INSERT INTO workflow_patterns (pattern_id, trigger_signature, steps_json," +
     " preconditions, postconditions, required_tools, support_count," +
     " success_count, last_validated_at, created_at, updated_at, status," +
@@ -315,8 +313,8 @@ function upsertPattern(storage: any, pattern: Record<string, any>): void {
     " updated_at=excluded.updated_at," +
     " source_experience_ids=excluded.source_experience_ids," +
     " status=CASE WHEN workflow_patterns.status='archived'" +
-    " THEN 'archived' ELSE excluded.status END"
-  ).run(
+    " THEN 'archived' ELSE excluded.status END";
+  const params = [
     String(pattern["pattern_id"]), String(pattern["trigger_signature"]),
     JSON.stringify(pattern["steps"] ?? []),
     String(pattern["preconditions"] ?? ""), String(pattern["postconditions"] ?? ""),
@@ -324,20 +322,28 @@ function upsertPattern(storage: any, pattern: Record<string, any>): void {
     Math.trunc(Number(pattern["support_count"])), Math.trunc(Number(pattern["success_count"])),
     Number(pattern["last_validated_at"]), Number(pattern["created_at"]),
     Number(pattern["updated_at"]), String(pattern["status"]),
-    JSON.stringify(pattern["source_experience_ids"] ?? [])
-  );
+    JSON.stringify(pattern["source_experience_ids"] ?? []),
+  ];
+  if (typeof m.prepare === "function") {
+    m.prepare(sql).run(...params);
+  } else if (typeof m.execute === "function") {
+    m.execute(sql, params);
+    if (typeof m.commit === "function") m.commit();
+  }
 }
 
 const _upsert_pattern = upsertPattern;
 
 function loadPattern(storage: any, signature: string): Record<string, any> {
-  // 1:1 镜像 workflow_miner.py:349-359 `_load_pattern`：按签名回读一行
-  // （库里的状态才算数）。失败返回空字典。
   let row: any;
   try {
-    row = _dbsOrThrow(storage)
-      .prepare("SELECT * FROM workflow_patterns WHERE trigger_signature=?")
-      .get(signature);
+    const m = _dbsOrThrow(storage);
+    const sql = "SELECT * FROM workflow_patterns WHERE trigger_signature=?";
+    if (typeof m.prepare === "function") {
+      row = m.prepare(sql).get(signature);
+    } else if (typeof m.execute === "function") {
+      row = m.execute(sql, [signature]).fetchone?.();
+    }
   } catch (exc) {
     console.log(`[workflow_miner] 回读 ${signature} 失败：${exc}`);
     return {};
@@ -506,10 +512,10 @@ export function patternScore(
 export const pattern_score = patternScore;
 
 function _memDb(storage: any): any {
-  // Python `storage._dbs["memory"]`；TS Map.get 缺键返回 undefined。
-  if (storage && storage._dbs && typeof storage._dbs.get === "function") {
-    return storage._dbs.get("memory");
-  }
+  if (typeof storage?._db === "function") return storage._db("memory");
+  const dbs = storage && (storage._dbs || storage.dbs);
+  if (dbs && typeof dbs.get === "function") return dbs.get("memory");
+  if (dbs && dbs["memory"]) return dbs["memory"];
   return undefined;
 }
 
@@ -528,7 +534,10 @@ export function recallForGoal(
   try {
     const m = _memDb(storage);
     if (!m) return [];
-    const rows = m.prepare("SELECT * FROM workflow_patterns WHERE status='active'").all();
+    const sql = "SELECT * FROM workflow_patterns WHERE status='active'";
+    const rows = typeof m.prepare === "function"
+      ? m.prepare(sql).all()
+      : (m.execute?.(sql)?.fetchall?.() ?? []);
     const now = Date.now() / 1000;
     const signature = signatureForGoal(desc, tools);
     for (const row of rows || []) {

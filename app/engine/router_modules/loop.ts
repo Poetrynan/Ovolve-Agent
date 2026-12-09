@@ -788,6 +788,52 @@ export class RouterLoopMixin {
         const recalled = dictGet(context, "injected_memories");
         if (Array.isArray(recalled) && recalled.length) memSections.push(recalled.map(String).join("\n"));
         else if (recalled) memSections.push(String(recalled));
+
+        // Evo-X Phase 1: scoped, collision-checked Playbook + S-Code/ReasoningBank injection
+        // delivered ONLY via user-message <system-reminder> so System Prompt cache prefix stays frozen.
+        if (this.storage && !this.is_subagent) {
+          try {
+            const [pbMod, expMod] = await Promise.all([
+              import("../evo_playbook.js"),
+              import("../evo_experience_bank.js"),
+            ]);
+            let maxPlaybookTokens = 700;
+            try {
+              const mhMod = await import("../evo_meta_harness.js");
+              const pol = mhMod.loadHarnessPolicy(this.storage);
+              if (pol && typeof pol.playbookMaxInjectTokens === "number") {
+                maxPlaybookTokens = pol.playbookMaxInjectTokens;
+              }
+            } catch {
+              // Phase 3 meta-harness optional until loaded
+            }
+            const scopeCtx = {
+              workspaceRoot: this.workspace,
+              trustTier: (dictGet(context, "trust_tier") as any) || "standard",
+              taskDomain: String(dictGet(context, "task_domain") || "general"),
+            };
+            const pbSel = pbMod.selectPlaybookForContext(this.storage, msg, {
+              ...scopeCtx,
+              maxTokens: maxPlaybookTokens,
+            });
+            if (pbSel.selected.length) {
+              memSections.push(pbMod.formatPlaybookReminderBlock(pbSel.selected));
+              context["_evo_injected_bullet_ids"] = pbSel.selected.map((b) => b.id);
+            }
+            const expSel = expMod.retrieveExperiencesForContext(this.storage, msg, {
+              ...scopeCtx,
+              maxItems: 4,
+              maxTokens: 420,
+            });
+            if (expSel.selected.length) {
+              memSections.push(expMod.formatExperienceReminderBlock(expSel.selected));
+              context["_evo_injected_experience_ids"] = expSel.selected.map((e) => e.id);
+            }
+          } catch {
+            // fail-open: Evo-X retrieval must never block a user turn
+          }
+        }
+
         if (memSections.length) {
           const sanitized = memSections.map((s) =>
             sanitize_prompt_paths(s, { workspace: this.workspace }),

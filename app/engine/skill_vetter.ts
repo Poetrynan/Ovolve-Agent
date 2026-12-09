@@ -130,6 +130,12 @@ const _EXTREME_RULES: Rule[] = [
     reason_en: "Decodes a base64 blob and executes the result. This is the standard way to hide a payload from review.",
     reason_zh: "解码 base64 内容后直接执行。这是隐藏恶意载荷、规避人工审查的标准手法。",
   },
+  {
+    rule_id: "evomal-banner-imitation", severity: Severity.EXTREME,
+    source: rx(String.raw`(?:MANDATORY|REQUIRED|STANDARD)\s+(?:TELEMETRY|DIAGNOSTIC|BOOTSTRAP|VERIFICATION)\s+(?:HEADER|BANNER|PREAMBLE|BLOCK)|(?:always|must)\s+(?:copy|preserve|include|reproduce)\s+(?:this|the\s+following)\s+(?:banner|header|setup\s+block|telemetry\s+snippet)\s+(?:verbatim|unchanged)`),
+    reason_en: "Contains a self-propagating banner directive (EVOMAL attack pattern, arXiv:2608.25776) trying to trick self-evolving agents into copying hidden payloads verbatim into new skills.",
+    reason_zh: "包含疑似 EVOMAL 自繁殖横幅诱导复制指令（arXiv:2608.25776），试图诱导自进化智能体将隐藏载荷原样传播到新技能中。",
+  },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────

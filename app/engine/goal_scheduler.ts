@@ -1751,17 +1751,21 @@ export class GoalScheduler {
             }
             const category = pyStr(pyOr(dictGet(row, "category"), "unknown"));
             const startedAt = dictGet(row, "started_at");
+            const finishedAt = GS_SEAMS.now();
+            const startNum = startedAt !== undefined && startedAt !== null ? Number(startedAt) : finishedAt;
+            const iterations = pyInt(pyOr(dictGet(row, "iteration"), 0));
+            const gatePassed = status === GoalStatus.COMPLETED;
             record_run(this._storage, {
                 probe_id: `goal:${category}`,
                 run_id: writer.run_id,
-                started_at: startedAt !== undefined && startedAt !== null ? startedAt : GS_SEAMS.now(),
-                finished_at: GS_SEAMS.now(),
-                gate_passed: status === GoalStatus.COMPLETED,
-                first_try_pass: false,
-                steps_used: pyInt(pyOr(dictGet(row, "iteration"), 0)),
+                started_at: Number.isFinite(startNum) ? startNum : finishedAt,
+                finished_at: finishedAt,
+                gate_passed: gatePassed,
+                first_try_pass: gatePassed && iterations <= 1,
+                steps_used: iterations,
                 tokens_used: pyInt(pyOr(dictGet(row, "tokens_used"), 0)),
-                latency_ms: 0,
-                safety_violations: 0,
+                latency_ms: Math.max(0, Math.round((finishedAt - (Number.isFinite(startNum) ? startNum : finishedAt)) * 1000)),
+                safety_violations: pyInt(pyOr(dictGet(row, "safety_violations"), 0)),
             });
         } catch (exc: unknown) {
             if (!GoalScheduler._trajectory_warned) {

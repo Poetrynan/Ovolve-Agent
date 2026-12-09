@@ -46,6 +46,7 @@ export interface MigrationsDomainI {
   _mig_0023_workflow_patterns(): void;
   _mig_0024_caller_call_id(): void;
   _mig_0025_capability_runs_and_memory_utility(): void;
+  _mig_0026_evo_x(): void;
 }
 
 export function applyMigrationsDomain(klass: typeof StorageBase): void {
@@ -591,6 +592,127 @@ export function applyMigrationsDomain(klass: typeof StorageBase): void {
     c.execute(
       "CREATE INDEX IF NOT EXISTS idx_recall_trace_goal ON memory_recall_trace(goal_id, recalled_at DESC)"
     );
+    c.commit();
+  };
+
+  proto._mig_0026_evo_x = function (this: StorageBase & MigrationsDomainI): void {
+    const self = this;
+    const c = self._db("memory");
+    c.execute(`CREATE TABLE IF NOT EXISTS evo_playbook_bullets (
+            id TEXT PRIMARY KEY,
+            workspace_root TEXT NOT NULL DEFAULT '',
+            section TEXT NOT NULL DEFAULT 'tool_strategies',
+            precondition TEXT NOT NULL DEFAULT 'general',
+            content TEXT NOT NULL,
+            code_snippet TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active',
+            policy_scope_json TEXT NOT NULL DEFAULT '{}',
+            provenance_json TEXT NOT NULL DEFAULT '{}',
+            belief_json TEXT NOT NULL DEFAULT '{}',
+            causal_beta REAL,
+            causal_p_value REAL,
+            linked_ids_json TEXT NOT NULL DEFAULT '[]',
+            version_log_json TEXT NOT NULL DEFAULT '[]',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )`);
+    c.execute(
+      "CREATE INDEX IF NOT EXISTS idx_evo_pb_ws_status ON evo_playbook_bullets(workspace_root, status, updated_at DESC)"
+    );
+
+    c.execute(`CREATE TABLE IF NOT EXISTS evo_experience_items (
+            id TEXT PRIMARY KEY,
+            workspace_root TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT 'reasoning_strategy',
+            title TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            strategy_content TEXT NOT NULL,
+            polarity TEXT NOT NULL DEFAULT 'positive_strategy',
+            symptom_signature TEXT NOT NULL DEFAULT '',
+            verify_command TEXT NOT NULL DEFAULT '',
+            preconditions_json TEXT NOT NULL DEFAULT '[]',
+            source_trace_ids_json TEXT NOT NULL DEFAULT '[]',
+            contrast_pair_id TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active',
+            policy_scope_json TEXT NOT NULL DEFAULT '{}',
+            provenance_json TEXT NOT NULL DEFAULT '{}',
+            belief_json TEXT NOT NULL DEFAULT '{}',
+            linked_ids_json TEXT NOT NULL DEFAULT '[]',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )`);
+    c.execute(
+      "CREATE INDEX IF NOT EXISTS idx_evo_exp_ws_status ON evo_experience_items(workspace_root, kind, status, updated_at DESC)"
+    );
+
+    c.execute(`CREATE TABLE IF NOT EXISTS evo_skill_contracts (
+            skill_id TEXT PRIMARY KEY,
+            version INTEGER NOT NULL DEFAULT 1,
+            predicates_json TEXT NOT NULL DEFAULT '[]',
+            last_verdict TEXT NOT NULL DEFAULT 'unverified',
+            last_run_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )`);
+
+    c.execute(`CREATE TABLE IF NOT EXISTS evo_gepa_archive (
+            candidate_id TEXT PRIMARY KEY,
+            workspace_root TEXT NOT NULL DEFAULT '',
+            generation INTEGER NOT NULL DEFAULT 0,
+            name TEXT NOT NULL DEFAULT '',
+            prompt_content TEXT NOT NULL DEFAULT '',
+            steps_json TEXT NOT NULL DEFAULT '[]',
+            parent_ids_json TEXT NOT NULL DEFAULT '[]',
+            instance_scores_json TEXT NOT NULL DEFAULT '{}',
+            pareto_coverage INTEGER NOT NULL DEFAULT 0,
+            fitness_json TEXT NOT NULL DEFAULT '{}',
+            provenance_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL DEFAULT 0
+        )`);
+    c.execute(
+      "CREATE INDEX IF NOT EXISTS idx_evo_gepa_ws_gen ON evo_gepa_archive(workspace_root, generation DESC, created_at DESC)"
+    );
+
+    c.execute(`CREATE TABLE IF NOT EXISTS evo_falsification_runs (
+            run_id TEXT PRIMARY KEY,
+            proposal_id TEXT NOT NULL DEFAULT '',
+            hypothesis_id TEXT NOT NULL DEFAULT '',
+            verdict TEXT NOT NULL DEFAULT 'REJECT',
+            report_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL DEFAULT 0
+        )`);
+    c.execute(
+      "CREATE INDEX IF NOT EXISTS idx_evo_fgse_prop ON evo_falsification_runs(proposal_id, created_at DESC)"
+    );
+
+    c.execute(`CREATE TABLE IF NOT EXISTS evo_rbc_experiments (
+            experiment_id TEXT PRIMARY KEY,
+            workspace_root TEXT NOT NULL DEFAULT '',
+            winning_arm TEXT NOT NULL DEFAULT 'curated',
+            report_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL DEFAULT 0
+        )`);
+    c.execute(
+      "CREATE INDEX IF NOT EXISTS idx_evo_rbc_ws ON evo_rbc_experiments(workspace_root, created_at DESC)"
+    );
+
+    c.execute(`CREATE TABLE IF NOT EXISTS evo_critic_calibration (
+            calibration_id TEXT PRIMARY KEY,
+            active INTEGER NOT NULL DEFAULT 0,
+            rubric_deltas_json TEXT NOT NULL DEFAULT '[]',
+            confidence_floor REAL NOT NULL DEFAULT 0.5,
+            holdout_gain REAL NOT NULL DEFAULT 0,
+            metrics_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL DEFAULT 0
+        )`);
+    c.execute(
+      "CREATE INDEX IF NOT EXISTS idx_evo_critic_active ON evo_critic_calibration(active, created_at DESC)"
+    );
+
+    c.execute(`CREATE TABLE IF NOT EXISTS evo_kv (
+            key TEXT PRIMARY KEY,
+            value_json TEXT NOT NULL DEFAULT '{}',
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )`);
     c.commit();
   };
 }

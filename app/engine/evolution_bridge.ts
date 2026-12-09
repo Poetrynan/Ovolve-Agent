@@ -33,13 +33,13 @@ type JsonDict = Record<string, unknown>;
 /** Structural view of the (pending SPLIT) evolution engine surface. */
 interface EvolutionEngineLike {
     enabled(): boolean;
-    record(opts: {
-        kind: string;
-        tool_name: unknown;
-        detail: string;
-        session_id: string;
-        failure_kind: string | null;
-    }): string | null;
+    record(
+        kind: string,
+        tool_name?: unknown,
+        detail?: string,
+        session_id?: string,
+        failure_kind?: string | null,
+    ): string | null;
 }
 
 /** py: `import evolution; evolution.get_evolution_engine()` — any escape
@@ -111,13 +111,13 @@ export async function notify_turn_interrupted(
         if (!engine || !engine.enabled()) {
             return null;
         }
-        return engine.record({
-            kind: "interrupted",
-            tool_name: "user_action",
-            detail: `Turn ${pyStr(turn_id)} interrupted: ${pyTruth(reason) ? pyStr(reason) : "user cancel"}`,
+        return engine.record(
+            "interrupted",
+            "user_action",
+            `Turn ${pyStr(turn_id)} interrupted: ${pyTruth(reason) ? pyStr(reason) : "user cancel"}`,
             session_id,
-            failure_kind: "tool_unavailable",
-        });
+            "tool_unavailable",
+        );
     } catch (exc) {
         _log(`[evolution_bridge] notify_turn_interrupted failed (fail-open): ${_pyExc(exc)}`);
         return null;
@@ -133,13 +133,13 @@ export async function notify_user_correction(
         if (!engine || !engine.enabled()) {
             return null;
         }
-        return engine.record({
-            kind: "user_correction",
-            tool_name: "user_intervention",
-            detail: `Turn ${pyStr(turn_id)} user correction: ${pyStr(correction)}`,
+        return engine.record(
+            "user_correction",
+            "user_intervention",
+            `Turn ${pyStr(turn_id)} user correction: ${pyStr(correction)}`,
             session_id,
-            failure_kind: "user_correction",
-        });
+            "user_correction",
+        );
     } catch (exc) {
         _log(`[evolution_bridge] notify_user_correction failed (fail-open): ${_pyExc(exc)}`);
         return null;
@@ -155,13 +155,13 @@ export async function notify_loop_fault(
         if (!engine || !engine.enabled()) {
             return null;
         }
-        return engine.record({
-            kind: "loop_fault",
-            tool_name: pyTruth(tool_name) ? tool_name : "agent_loop",
-            detail: `Turn ${pyStr(turn_id)} circuit breaker: ${pyStr(loop_msg)}`,
+        return engine.record(
+            "loop_fault",
+            pyTruth(tool_name) ? pyStr(tool_name) : "agent_loop",
+            `Turn ${pyStr(turn_id)} circuit breaker: ${pyStr(loop_msg)}`,
             session_id,
-            failure_kind: "loop_fault",
-        });
+            "loop_fault",
+        );
     } catch (exc) {
         _log(`[evolution_bridge] notify_loop_fault failed (fail-open): ${_pyExc(exc)}`);
         return null;
@@ -178,13 +178,13 @@ export async function notify_tool_failure(
         if (!engine || !engine.enabled()) {
             return null;
         }
-        return engine.record({
-            kind: "tool_failure",
-            tool_name: tool_name,
-            detail: `Turn ${pyStr(turn_id)} tool '${pyStr(tool_name)}' failed: ${_pySlice200(error_msg)}`,
+        return engine.record(
+            "tool_failure",
+            pyStr(tool_name),
+            `Turn ${pyStr(turn_id)} tool '${pyStr(tool_name)}' failed: ${_pySlice200(error_msg)}`,
             session_id,
-            failure_kind: pyTruth(failure_kind) ? failure_kind : "tool_unavailable",
-        });
+            pyTruth(failure_kind) ? failure_kind : "tool_unavailable",
+        );
     } catch (exc) {
         _log(`[evolution_bridge] notify_tool_failure failed (fail-open): ${_pyExc(exc)}`);
         return null;
@@ -200,13 +200,13 @@ export async function notify_context_pressure(
         if (!engine || !engine.enabled()) {
             return null;
         }
-        return engine.record({
-            kind: "context_pressure",
-            tool_name: "context_engine",
-            detail: `Turn ${pyStr(turn_id)} context pressure at ${_pyPercent(ratio)}`,
+        return engine.record(
+            "context_pressure",
+            "context_engine",
+            `Turn ${pyStr(turn_id)} context pressure at ${_pyPercent(ratio)}`,
             session_id,
-            failure_kind: "context_pressure",
-        });
+            "context_pressure",
+        );
     } catch (exc) {
         _log(`[evolution_bridge] notify_context_pressure failed (fail-open): ${_pyExc(exc)}`);
         return null;

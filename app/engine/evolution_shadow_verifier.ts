@@ -15,8 +15,41 @@
 import * as path from "node:path";
 import * as vm from "node:vm";
 import ts from "typescript";
-import yaml from "js-yaml";
 import { isGermlinePath, GERMLINE_REFUSAL_MESSAGE } from "./germline_shield.js";
+
+/** Zero-dependency YAML frontmatter validator (catches tabs, malformed keys, unclosed quotes). */
+function validateYamlFrontmatter(frontmatter: string): void {
+  const lines = frontmatter.split(/\r?\n/);
+  let inBlockScalar = false;
+  let blockIndent = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (/^\t/.test(line)) {
+      throw new Error(`Line ${i + 1}: tab indentation is not allowed in YAML`);
+    }
+    const indent = line.length - line.trimStart().length;
+    if (inBlockScalar) {
+      if (indent > blockIndent) continue;
+      inBlockScalar = false;
+    }
+    const trimmed = line.trim();
+    if (trimmed.startsWith("-")) continue;
+    const colonIdx = trimmed.indexOf(":");
+    if (colonIdx <= 0) {
+      throw new Error(`Line ${i + 1}: expected key: value mapping`);
+    }
+    const val = trimmed.slice(colonIdx + 1).trim();
+    if (val === "|" || val === ">" || val === "|-" || val === ">-") {
+      inBlockScalar = true;
+      blockIndent = indent;
+      continue;
+    }
+    if ((val.startsWith('"') && !val.endsWith('"')) || (val.startsWith("'") && !val.endsWith("'"))) {
+      throw new Error(`Line ${i + 1}: unclosed quoted string`);
+    }
+  }
+}
 
 export interface ShadowVerificationResult {
   verified: boolean;
@@ -149,7 +182,7 @@ export function verifyInShadowSync(
       if (match) {
         const frontmatter = match[1];
         try {
-          yaml.load(frontmatter);
+          validateYamlFrontmatter(frontmatter);
         } catch (yamlErr: any) {
           return {
             verified: false,

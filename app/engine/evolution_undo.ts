@@ -261,12 +261,24 @@ export function undo(
         evo_store !== undefined &&
         typeof (evo_store as EvoStoreLike).record_signal === "function"
       ) {
-        (evo_store as EvoStoreLike).record_signal({
-          kind: "user_correction",
-          tool_name: "evolution_undo",
-          detail: `Undone accepted evolution proposal: ${target_entry.proposal_id} on ${target_file}`,
-          failure_kind: "user_correction",
-        });
+        const rec = (evo_store as any).record_signal;
+        if (rec.length >= 2) {
+          rec.call(
+            evo_store,
+            "user_correction",
+            "evolution_undo",
+            `Undone accepted evolution proposal: ${target_entry.proposal_id} on ${target_file}`,
+            "",
+            "user_correction",
+          );
+        } else {
+          rec.call(evo_store, {
+            kind: "user_correction",
+            tool_name: "evolution_undo",
+            detail: `Undone accepted evolution proposal: ${target_entry.proposal_id} on ${target_file}`,
+            failure_kind: "user_correction",
+          });
+        }
       }
     } catch (sig_exc) {
       console.log(

@@ -1917,6 +1917,23 @@ export class RouterDispatchMixin {
         // BUG(port): 源的 `except Exception: pass`。
       }
     }
+    // Evo-X Phase 1: S-Code Red -> Edit -> Green Verified Repair Experience observer
+    try {
+      const expMod = await import("../evo_experience_bank.js");
+      expMod.getVerifiedRepairTracker(this.session_id).observeToolEvent({
+        toolName: name,
+        args,
+        ok: pyTruth(pyGetAttr(result, "ok", true)),
+        output: content,
+        error: pyTruth(pyGetAttr(result, "ok", true)) ? "" : pyStr(pyOr(pyGetAttr(result, "error", ""), content)),
+        storage: this.storage,
+        workspaceRoot: this.workspace,
+        sessionId: this.session_id,
+        trustTier: (dictGet(context, "trust_tier") as any) || "standard",
+      });
+    } catch {
+      // fail-open
+    }
     if (_loop_verdict.level === "warning") {
       // Warning rides along with the real result rather than replacing it: the
       // call was allowed and its output is still what the model asked for. The

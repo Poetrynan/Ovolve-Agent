@@ -2,7 +2,8 @@
  * Draft and evaluate local skill changes using paired, held-out task runs.
  */
 
-import { GenomeCandidate, ReflectiveMutator } from "./gepa_evolution.js";
+import { newFitnessVector, ReflectiveMutator, SteppingStoneArchive, type GenomeCandidate } from "./gepa_evolution.js";
+import { auditWriteTimeSafety } from "./evo_safety_guard.js";
 import { PrivacySanitizer } from "./sanitizer.js";
 import { ConsistencyAuditor } from "./consistency_auditor.js";
 import { create_candidate, autoPromoteVerifiedCandidate } from "./skill_lifecycle.js";
@@ -387,7 +388,8 @@ export async function run_nightly_evolution(
     const sb = options.snapshotBenchmark;
     const expRef = String(sb.experienceRef || "").trim();
     if (expRef) {
-      const experience = storage.getSkillExperience(expRef);
+      const getExp = storage.get_skill_experience ?? storage.getSkillExperience;
+      const experience = typeof getExp === "function" ? getExp.call(storage, expRef) : null;
       if (!experience || experience.outcome !== "success") {
         return finish("refused", "快照对照评估须绑定一条成功的本地经验");
       }
@@ -462,7 +464,8 @@ export async function run_nightly_evolution(
 
   try {
     const suite = loadReplaySuite(workspaceRoot, options.replay.file);
-    const experience = storage.getSkillExperience(suite.experienceRef);
+    const getExp = storage.get_skill_experience ?? storage.getSkillExperience;
+    const experience = typeof getExp === "function" ? getExp.call(storage, suite.experienceRef) : null;
     if (!experience || experience.outcome !== "success") {
       return finish("refused", "回放用例须绑定一条成功的本地经验");
     }
@@ -482,9 +485,20 @@ export async function run_nightly_evolution(
     );
     out.failureTraces = traces.length;
     const draft = suite.candidateSteps ?? (() => {
-      const seed = new GenomeCandidate({
-        candidate_id: "seed-0", generation: 0, name: out.seed, prompt_content: baseline.join("\n"), steps: baseline,
-      });
+      const seed: GenomeCandidate = {
+        candidate_id: "seed-0",
+        generation: 0,
+        name: out.seed,
+        prompt_content: baseline.join("\n"),
+        preconditions: "",
+        steps: baseline,
+        guardrails: [],
+        mutation_type: "seed",
+        parent_ids: [],
+        reflection_notes: "",
+        fitness: newFitnessVector(),
+        created_at: Date.now() / 1000,
+      };
       const candidate = new ReflectiveMutator().mutate_prompt(seed, traces, 1);
       return [...candidate.steps, ...candidate.guardrails];
     })();
@@ -495,12 +509,47 @@ export async function run_nightly_evolution(
 
     const audit = _try_consistency_audit(steps.join("\n"));
     if (audit && !audit.passed) return finish("audit_rejected", audit.reason);
+    const safetyAudit = auditWriteTimeSafety(steps.join("\n"));
+    if (!safetyAudit.allowed) {
+      return finish("audit_rejected", safetyAudit.reasons.join("; ") || "blocked by write-time safety gate");
+    }
     const result = await compareReplaySteps(
       { ...suite, baselineSteps: baseline }, steps, options.replay.complete, expired,
     );
     if (!result) return finish("no_signal", "回放模型不可用或本轮达到时间预算，未获得完整对照");
     out.replay = result;
     out.improved = result.improved;
+    // Evo-X Phase 2: record evaluated candidate in persistent DGM SteppingStoneArchive (fail-open)
+    try {
+      const archive = new SteppingStoneArchive(storage, workspaceRoot);
+      const instanceScores: Record<string, number> = {};
+      for (const ev of result.evaluations || []) {
+        instanceScores[String(ev.id)] = ev.candidate ? 1.0 : 0.0;
+      }
+      const candCount = (result.evaluations || []).length;
+      const candWins = (result.evaluations || []).filter((e: any) => e.candidate).length;
+      archive.record({
+        candidate_id: `${out.seed}_${Date.now()}`,
+        generation: 1,
+        name: out.seed,
+        prompt_content: steps.join("\n"),
+        preconditions: "",
+        steps,
+        guardrails: [],
+        mutation_type: "reflection_patch",
+        parent_ids: ["seed-0"],
+        reflection_notes: `replay holdoutWins=${result.holdoutWins}, regressions=${result.regressions}`,
+        fitness: newFitnessVector({
+          success_rate: candCount ? candWins / candCount : 0,
+          safety_score: 1.0,
+          evaluated_cases: candCount,
+          instance_scores: instanceScores,
+        }),
+        created_at: Date.now() / 1000,
+      });
+    } catch {
+      // fail-open
+    }
     const holdout = result.evaluations.filter(({ split }) => split === "holdout");
     const before = holdout.filter((test) => test.baseline).length;
     const after = holdout.filter((test) => test.candidate).length;

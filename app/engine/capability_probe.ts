@@ -258,6 +258,17 @@ export const DEFAULT_PROBES: ProbeDefinition[] = [
 ];
 
 function _get_mem_db(storage: any): any {
+  if (typeof storage?._db === 'function') {
+    return storage._db('memory');
+  }
+  if (storage?.dbs) {
+    if (storage.dbs instanceof Map && storage.dbs.has('memory')) {
+      return storage.dbs.get('memory');
+    }
+    if (storage.dbs.memory) {
+      return storage.dbs.memory;
+    }
+  }
   if (storage?._dbs) {
     if (storage._dbs instanceof Map) {
       if (storage._dbs.has('memory')) {
@@ -318,6 +329,7 @@ export function record_run(storage: any, kw: Record<string, any>): string {
     m.prepare(sql).run(...params);
   } else if (typeof m.execute === 'function') {
     m.execute(sql, params);
+    if (typeof m.commit === 'function') m.commit();
   }
 
   return run_id;
@@ -353,9 +365,8 @@ export function get_capability_metrics(storage: any, limit: number = 50, source?
     if (typeof m.prepare === 'function') {
       rows = m.prepare(sql).all(...clause.params, effLimit);
     } else if (typeof m.execute === 'function') {
-      rows = m.execute(sql, [...clause.params, effLimit]).fetchall
-        ? m.execute(sql, [...clause.params, effLimit]).fetchall()
-        : [];
+      const cur = m.execute(sql, [...clause.params, effLimit]);
+      rows = typeof cur?.fetchall === 'function' ? cur.fetchall() : [];
     }
     return compute_mci(rows);
   } catch (exc: any) {
@@ -379,7 +390,8 @@ export function get_mci_history(
     if (typeof m.prepare === 'function') {
       rows = m.prepare(sql).all(...clause.params);
     } else if (typeof m.execute === 'function') {
-      rows = m.execute(sql, clause.params).fetchall ? m.execute(sql, clause.params).fetchall() : [];
+      const cur = m.execute(sql, clause.params);
+      rows = typeof cur?.fetchall === 'function' ? cur.fetchall() : [];
     }
     if (!rows.length) {
       return [];

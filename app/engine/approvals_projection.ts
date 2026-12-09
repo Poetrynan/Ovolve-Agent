@@ -55,8 +55,10 @@ async function _open_evolution_proposals(
       // evolution.py (wave 4 SPLIT) may not be ported yet, and tsc must not
       // fail the whole projection for a module that is optional by design.
       const spec = "./evolution" + ".js";
-      const mod = (await import(/* @vite-ignore */ spec)) as EvolutionModuleLike;
-      engine = mod._engine ?? null;
+      const mod = (await import(/* @vite-ignore */ spec)) as EvolutionModuleLike & {
+        get_existing_evolution_engine?: () => EvolutionEngineLike | null;
+      };
+      engine = mod.get_existing_evolution_engine?.() ?? mod._engine ?? null;
     } catch {
       return [];
     }

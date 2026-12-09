@@ -69,6 +69,7 @@ import { TrustLevel } from "./skill_loader.js";
 import type { SkillEntry } from "./skill_loader.js";
 import { vet_skill } from "./skill_vetter.js";
 import type { JsonDict } from "./danger_classifier.js";
+import { evaluateSkillContract, loadSkillContract } from "./evo_skill_contracts.js";
 
 // ── house Python-semantics helpers (per-file, project convention) ──────────
 
@@ -364,6 +365,45 @@ export function run_gates(
         ? `${warnings.length} 条低危提示`
         : "ok",
   };
+
+  // Evo-X Phase 2: Self-Regression-Test (SRT) persistent behavioral contract gate
+  try {
+    const candName = pyStrOr(dictGet(cand, "name"), "").trim();
+    if (candName) {
+      const savedContract = loadSkillContract(storage, candName);
+      const contractEvidence = dictGet(cand, "contract_evidence") as Record<string, unknown> | null;
+      if (savedContract) {
+        const res = evaluateSkillContract(
+          savedContract,
+          contractEvidence
+            ? {
+                ok: Boolean(contractEvidence.ok ?? true),
+                output: String(contractEvidence.output ?? content),
+                toolsUsed: Array.isArray(contractEvidence.toolsUsed)
+                  ? contractEvidence.toolsUsed.map(String)
+                  : [],
+                commandsRun: Array.isArray(contractEvidence.commandsRun)
+                  ? contractEvidence.commandsRun.map(String)
+                  : [],
+                traceText: String(contractEvidence.traceText ?? content),
+              }
+            : {
+                ok: true,
+                output: content,
+                traceText: content,
+              },
+          { storage },
+        );
+        report["skill_contract"] = {
+          ok: res.passed,
+          verdict: res.verdict,
+          detail: res.summary,
+        };
+      }
+    }
+  } catch {
+    // fail-open
+  }
 
   const exp = pyTruth(dictGet(cand, "experience_ref"))
     ? storage.get_skill_experience((dictGet(cand, "experience_ref") ?? "") as string)

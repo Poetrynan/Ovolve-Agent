@@ -2811,7 +2811,11 @@ export class MemoryLayer {
             }
             const importance = pyFloat(pyTruth(row["importance"]) ? row["importance"] : 0.5);
             const confidence = MemoryLayer._confidence_of(row);
-            const base = relevance * (0.5 + importance) * confidence *
+            const succ = Math.max(0, Number(row["success_count"] ?? 0) || 0);
+            const fail = Math.max(0, Number(row["failure_count"] ?? 0) || 0);
+            // Bayesian Laplace-smoothed utility factor centered around 1.0 ([0.45, 1.35])
+            const utilityWeight = succ + fail > 0 ? 0.5 + 0.9 * ((succ + 1) / (succ + fail + 2)) : 1.0;
+            const base = relevance * (0.5 + importance) * confidence * utilityWeight *
                 this._decay_weight(row) * this._type_weight(row);
             scored.push({ row, vec, relevance, score: base });
         }

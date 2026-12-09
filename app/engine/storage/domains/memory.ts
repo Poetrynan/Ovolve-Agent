@@ -279,13 +279,24 @@ export function applyMemoryDomain(klass: typeof StorageBase): void {
       );
     }
     c.execute(
-      "INSERT OR REPLACE INTO memory_entries " +
+      "INSERT INTO memory_entries " +
         "(id,session_id,root_dir,scope,content,embedding,metadata,created_at,updated_at," +
         "type,importance,tags,archived,tier,hits,accessed_at," +
         "status,confidence,created_by,version,superseded_by,valid_until," +
         "last_confirmed_at,status_reason," +
         "sensitivity,source_goal_id,source_event_ids,valid_from,conflict_set,supersedes) " +
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) " +
+        "ON CONFLICT(id) DO UPDATE SET " +
+        "session_id=excluded.session_id, root_dir=excluded.root_dir, scope=excluded.scope, " +
+        "content=excluded.content, embedding=excluded.embedding, metadata=excluded.metadata, " +
+        "updated_at=excluded.updated_at, type=excluded.type, importance=excluded.importance, " +
+        "tags=excluded.tags, archived=excluded.archived, tier=excluded.tier, hits=excluded.hits, " +
+        "accessed_at=excluded.accessed_at, status=excluded.status, confidence=excluded.confidence, " +
+        "created_by=excluded.created_by, version=excluded.version, superseded_by=excluded.superseded_by, " +
+        "valid_until=excluded.valid_until, last_confirmed_at=excluded.last_confirmed_at, " +
+        "status_reason=excluded.status_reason, sensitivity=excluded.sensitivity, " +
+        "source_goal_id=excluded.source_goal_id, source_event_ids=excluded.source_event_ids, " +
+        "valid_from=excluded.valid_from, conflict_set=excluded.conflict_set, supersedes=excluded.supersedes",
       [
         eid,
         sid,
@@ -551,8 +562,9 @@ export function applyMemoryDomain(klass: typeof StorageBase): void {
     return [
       `COALESCE(${p}status,'active') IN ('active','')` +
         ` AND (COALESCE(${p}valid_until,0)=0 OR ${p}valid_until>?)` +
-        ` AND (COALESCE(${p}valid_from,0)=0 OR ${p}valid_from<=?)`,
-      [now, now],
+        ` AND (COALESCE(${p}valid_from,0)=0 OR ${p}valid_from<=?)` +
+        ` AND COALESCE(${p}quarantine_until,0)<=?`,
+      [now, now, now],
     ];
   };
 

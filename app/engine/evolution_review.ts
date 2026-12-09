@@ -382,8 +382,8 @@ export const EVR_SEAMS = {
     episodeManagerModule: async (): Promise<AnyMod> => dynImport("episode_manager", true),
     // learning_service.ts 在 wave-8 #5 落地；mailbox 是 Native→Rust。
     // 落地前默认走 python 同一条 ImportError 臂（fail-open）。
-    learningServiceModule: async (): Promise<AnyMod> => dynImport("learning_service", false),
-    mailboxModule: async (): Promise<AnyMod> => dynImport("mailbox", false),
+    learningServiceModule: async (): Promise<AnyMod> => dynImport("learning_service", true),
+    mailboxModule: async (): Promise<AnyMod> => dynImport("mailbox", true),
 };
 
 /** 把 `from X import (a, b)` 的命名检查搬进运行时（缺名 → ImportError 文案）。 */

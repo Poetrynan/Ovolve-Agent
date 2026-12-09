@@ -81,6 +81,11 @@ export const MIGRATIONS: ReadonlyArray<
     "capability probe runs, memory utility counters, and recall trace",
     "_mig_0025_capability_runs_and_memory_utility",
   ],
+  [
+    "0026_evo_x",
+    "Evo-X scoped playbook, experience bank, skill contracts, GEPA archive, FGSE, RBC, critic calibration & kv",
+    "_mig_0026_evo_x",
+  ],
 ];
 
 /** The eight databases, one responsibility each. */
